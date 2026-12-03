@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
@@ -16,7 +17,7 @@ from starlette.responses import Response
 from app import __version__
 from app.api.router import api_router
 from app.config import Settings, get_settings
-from app.errors import ApiError
+from app.errors import ApiError, ErrorCode
 from app.http_client import build_http_client
 from app.logging_config import request_id_var, setup_logging
 from app.models.errors import ErrorDetail, ErrorEnvelope
@@ -69,6 +70,22 @@ async def _api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
     )
 
 
+async def _validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    first = exc.errors()[0] if exc.errors() else {}
+    location = ".".join(str(part) for part in first.get("loc", ()))
+    envelope = ErrorEnvelope(
+        error=ErrorDetail(
+            code=ErrorCode.INVALID_REQUEST,
+            message=f"invalid request parameter: {location}",
+            request_id=request_id_var.get(),
+        )
+    )
+    return JSONResponse(
+        status_code=422,
+        content=envelope.model_dump(mode="json"),
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the ASGI app; tests inject settings instead of reading the env."""
     resolved = settings or get_settings()
@@ -90,6 +107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = resolved
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(ApiError, _api_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(RequestValidationError, _validation_error_handler)  # type: ignore[arg-type]
     app.include_router(api_router)
     return app
 

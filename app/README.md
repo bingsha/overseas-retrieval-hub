@@ -1,14 +1,16 @@
 # 应用目录
 
-FastAPI 服务实现区。当前为阶段 1 骨架，尚未接入垂直检索数据源。
+FastAPI 服务实现区。当前提供 GitHub 仓库查询，其余垂直数据源尚未接入。
 
 ```text
 app/
-├── api/          # 路由与依赖：health、Bearer 鉴权
-├── models/       # pydantic 模型：健康检查、错误信封
+├── api/          # 路由与依赖：health、oss、Bearer 鉴权
+├── services/     # 编排：oss 服务组装响应信封
+├── adapters/     # 上游适配器：github
+├── models/       # pydantic 模型：健康检查、错误信封、OSS 结果
 ├── config.py     # 环境变量与 .env 配置
 ├── errors.py     # 稳定错误码与 ApiError
-├── http_client.py # 进程级 httpx.AsyncClient 构造
+├── http_client.py # 进程级 httpx.AsyncClient 与重试策略
 ├── logging_config.py # JSON 结构化日志
 └── main.py       # 应用工厂、request_id 中间件、错误映射
 ```

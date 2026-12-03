@@ -9,11 +9,16 @@ from fastapi import Header, Request
 
 from app.config import Settings
 from app.errors import ApiError, ErrorCode
+from app.services.oss import OssService, build_oss_service
 
 
 def get_settings(request: Request) -> Settings:
     """Return the settings bound to the running application."""
     return request.app.state.settings
+
+
+def get_oss_service(request: Request) -> OssService:
+    return build_oss_service(request.app.state.http_client, get_settings(request))
 
 
 async def require_token(
