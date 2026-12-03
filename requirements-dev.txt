@@ -1,0 +1,7 @@
+# 开发期依赖：仅本地质量门禁使用，不进运行镜像
+pytest>=8.0
+pytest-cov>=5.0
+pytest-asyncio>=0.24
+respx>=0.21
+ruff>=0.6
+pip-audit>=2.7
