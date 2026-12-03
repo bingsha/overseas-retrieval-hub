@@ -51,6 +51,22 @@ curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true"
 ```
 
+## VPS 试运行
+
+当前实现可在目标 1 核 1 GB VPS 上做小范围试运行，但不建议直接作为公网生产服务暴露。
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+python -m pip install -e .
+cp .env.example .env   # 设置强随机 RETRIEVAL_API_TOKEN，建议同时配置 GITHUB_TOKEN 与 OPENALEX_MAILTO
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+- 只监听 `127.0.0.1`，前面用 Caddy/Nginx 终止 TLS 并反向代理，不要直接暴露 8000 端口。
+- 用 systemd 托管并自动重启，配置日志轮转与 1–2 GB swap；仓库暂不提供 Dockerfile、systemd 与 Caddy 样例。
+- 除 `/healthz` 外的端点都需要 Bearer Token，token 必须是强随机值；泄漏后可直接消耗上游配额。
+- 当前尚无 SQLite 缓存与调用方限流（路线图阶段 1 第 6 项），每次请求都会直达上游，试运行期应控制调用量并关注 GitHub/OpenAlex 限额。
+
 ## 目标架构
 
 ```text
