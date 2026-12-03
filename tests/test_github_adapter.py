@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+
 import httpx
 import pytest
 
@@ -182,3 +184,190 @@ async def test_get_repository_rejects_non_json_response() -> None:
             await adapter.get_repository("fastapi/fastapi")
 
     assert error.value.code is ErrorCode.PARSE_FAILED
+
+
+GITHUB_RELEASE = {
+    "id": 123456,
+    "tag_name": "v1.0.0",
+    "name": "1.0.0",
+    "html_url": "https://github.com/fastapi/fastapi/releases/tag/v1.0.0",
+    "body": "Release notes",
+    "draft": False,
+    "prerelease": False,
+    "created_at": "2026-01-01T00:00:00Z",
+    "published_at": "2026-01-02T00:00:00Z",
+}
+
+CODE_SHA = "a" * 40
+CODE_TEXT = "# httpx\n\nA client.\n"
+CODE_PAYLOAD = {
+    "type": "file",
+    "encoding": "base64",
+    "size": len(CODE_TEXT),
+    "name": "README.md",
+    "path": "README.md",
+    "content": base64.b64encode(CODE_TEXT.encode("utf-8")).decode("ascii") + "\n",
+    "sha": "blob-sha-1",
+    "html_url": "https://github.com/encode/httpx/blob/master/README.md",
+}
+
+
+async def test_get_releases_maps_release_fields() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/repos/fastapi/fastapi/releases"
+        assert request.url.params.get("per_page") == "2"
+        return httpx.Response(200, json=[GITHUB_RELEASE], headers={"etag": 'W/"rel"'})
+
+    adapter, client = make_adapter(handler)
+    async with client:
+        releases = await adapter.get_releases("fastapi/fastapi", limit=2)
+
+    assert len(releases) == 1
+    release = releases[0]
+    assert release.source == "github"
+    assert release.repository == "fastapi/fastapi"
+    assert release.release_id == 123456
+    assert release.tag_name == "v1.0.0"
+    assert release.title == "1.0.0"
+    assert release.url == "https://github.com/fastapi/fastapi/releases/tag/v1.0.0"
+    assert release.source_url == release.url
+    assert release.published_at is not None
+    assert release.metadata.etag == 'W/"rel"'
+    assert release.fetched_at.tzinfo is not None
+
+
+async def test_get_releases_returns_empty_list() -> None:
+    adapter, client = make_adapter(lambda _request: httpx.Response(200, json=[]))
+    async with client:
+        releases = await adapter.get_releases("fastapi/fastapi")
+
+    assert releases == []
+
+
+async def test_get_releases_rejects_release_without_tag() -> None:
+    payload = dict(GITHUB_RELEASE)
+    payload.pop("tag_name")
+
+    adapter, client = make_adapter(lambda _request: httpx.Response(200, json=[payload]))
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_releases("fastapi/fastapi")
+
+    assert error.value.code is ErrorCode.PARSE_FAILED
+    assert "tag_name" in error.value.message
+
+
+async def test_get_releases_maps_not_found() -> None:
+    adapter, client = make_adapter(
+        lambda _request: httpx.Response(404, json={"message": "Not Found"})
+    )
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_releases("missing/repo")
+
+    assert error.value.status_code == 404
+    assert error.value.code is ErrorCode.NOT_FOUND
+    assert error.value.upstream_status == 404
+
+
+async def test_get_file_maps_content_and_permanent_link() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/repos/encode/httpx/contents/README.md"
+        assert request.url.params.get("ref") == CODE_SHA
+        return httpx.Response(200, json=CODE_PAYLOAD, headers={"etag": 'W/"file"'})
+
+    adapter, client = make_adapter(handler)
+    async with client:
+        result = await adapter.get_file("encode/httpx", CODE_SHA, "README.md")
+
+    assert result.source == "github"
+    assert result.repository == "encode/httpx"
+    assert result.commit_sha == CODE_SHA
+    assert result.path == "README.md"
+    assert result.title == "README.md"
+    assert result.content == CODE_TEXT
+    assert result.size == len(CODE_TEXT)
+    assert result.blob_sha == "blob-sha-1"
+    assert result.url == f"https://github.com/encode/httpx/blob/{CODE_SHA}/README.md"
+    assert result.source_url == result.url
+    assert result.metadata.etag == 'W/"file"'
+    assert result.fetched_at.tzinfo is not None
+
+
+async def test_get_file_keeps_nested_path_in_permanent_link() -> None:
+    payload = dict(CODE_PAYLOAD, name="index.md", path="docs/index.md")
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json=payload)
+
+    adapter, client = make_adapter(handler)
+    async with client:
+        result = await adapter.get_file("encode/httpx", CODE_SHA, "docs/index.md")
+
+    assert seen == ["/repos/encode/httpx/contents/docs/index.md"]
+    assert result.url == f"https://github.com/encode/httpx/blob/{CODE_SHA}/docs/index.md"
+
+
+async def test_get_file_rejects_directory_payload() -> None:
+    adapter, client = make_adapter(lambda _request: httpx.Response(200, json=[]))
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_file("encode/httpx", CODE_SHA, "docs")
+
+    assert error.value.status_code == 400
+    assert error.value.code is ErrorCode.INVALID_REQUEST
+
+
+async def test_get_file_rejects_missing_content() -> None:
+    payload = dict(CODE_PAYLOAD)
+    payload.pop("content")
+
+    adapter, client = make_adapter(lambda _request: httpx.Response(200, json=payload))
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_file("encode/httpx", CODE_SHA, "README.md")
+
+    assert error.value.code is ErrorCode.PARSE_FAILED
+    assert "content" in error.value.message
+
+
+async def test_get_file_rejects_unsupported_encoding() -> None:
+    payload = dict(CODE_PAYLOAD, encoding="none")
+
+    adapter, client = make_adapter(lambda _request: httpx.Response(200, json=payload))
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_file("encode/httpx", CODE_SHA, "README.md")
+
+    assert error.value.code is ErrorCode.PARSE_FAILED
+    assert "encoding" in error.value.message
+
+
+async def test_get_file_rejects_binary_content() -> None:
+    payload = dict(
+        CODE_PAYLOAD,
+        content=base64.b64encode(b"\xff\xfe\x00").decode("ascii"),
+        size=3,
+    )
+
+    adapter, client = make_adapter(lambda _request: httpx.Response(200, json=payload))
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_file("encode/httpx", CODE_SHA, "README.md")
+
+    assert error.value.code is ErrorCode.PARSE_FAILED
+    assert "UTF-8" in error.value.message
+
+
+async def test_get_file_maps_not_found() -> None:
+    adapter, client = make_adapter(
+        lambda _request: httpx.Response(404, json={"message": "Not Found"})
+    )
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_file("encode/httpx", CODE_SHA, "missing.md")
+
+    assert error.value.status_code == 404
+    assert error.value.code is ErrorCode.NOT_FOUND

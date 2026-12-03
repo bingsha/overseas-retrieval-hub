@@ -1,6 +1,6 @@
 # 应用目录
 
-FastAPI 服务实现区。当前提供 GitHub 仓库、OSV 漏洞与 deps.dev 包查询，其余垂直数据源尚未接入。
+FastAPI 服务实现区。当前提供 GitHub 仓库、Release 与按 commit SHA 的代码检索，以及 OSV 漏洞与 deps.dev 包查询，其余垂直数据源尚未接入。
 
 ```text
 app/

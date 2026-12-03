@@ -1,16 +1,24 @@
-"""GitHub REST adapter for repository metadata."""
+"""GitHub REST adapter for repository, release and file retrieval."""
 
 from __future__ import annotations
 
+import base64
+import binascii
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from pydantic import ValidationError
 
 from app.errors import ApiError, ErrorCode
 from app.http_client import get_with_retry
-from app.models.oss import OssMetadata, OssRepositoryResult
+from app.models.oss import (
+    GitHubCodeResult,
+    GitHubReleaseResult,
+    OssMetadata,
+    OssRepositoryResult,
+)
 
 GITHUB_HEADERS = {
     "Accept": "application/vnd.github+json",
@@ -20,7 +28,7 @@ REQUIRED_FIELDS = ("full_name", "html_url", "default_branch")
 
 
 class GitHubAdapter:
-    """Translate a GitHub repository lookup into the unified result model."""
+    """Translate GitHub REST lookups into the unified result models."""
 
     def __init__(
         self,
@@ -34,13 +42,49 @@ class GitHubAdapter:
         self._token = token
 
     async def get_repository(self, full_name: str) -> OssRepositoryResult:
+        response = await self._get(f"{self._base_url}/repos/{full_name}")
+        self._raise_for_status(response, full_name)
+        payload = self._as_dict(self._decode_json(response))
+        return self._to_result(payload, response.headers)
+
+    async def get_releases(self, repository: str, limit: int = 10) -> list[GitHubReleaseResult]:
+        url = f"{self._base_url}/repos/{repository}/releases?per_page={limit}"
+        response = await self._get(url)
+        self._raise_for_status(response, f"{repository} releases")
+        payload = self._decode_json(response)
+        if not isinstance(payload, list):
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "GitHub releases response is not a JSON array",
+            )
+        return [self._to_release(raw, repository, response.headers) for raw in payload]
+
+    async def get_file(
+        self,
+        repository: str,
+        commit_sha: str,
+        path: str,
+    ) -> GitHubCodeResult:
+        encoded_path = quote(path, safe="/")
+        url = f"{self._base_url}/repos/{repository}/contents/{encoded_path}?ref={commit_sha}"
+        response = await self._get(url)
+        self._raise_for_status(response, f"{repository}:{path} at {commit_sha}")
+        payload = self._decode_json(response)
+        if isinstance(payload, list):
+            raise ApiError(
+                400,
+                ErrorCode.INVALID_REQUEST,
+                f"GitHub path is a directory, not a file: {path}",
+            )
+        return self._to_file(self._as_dict(payload), repository, commit_sha, path, response.headers)
+
+    async def _get(self, url: str) -> httpx.Response:
         headers = dict(GITHUB_HEADERS)
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
-
-        url = f"{self._base_url}/repos/{full_name}"
         try:
-            response = await get_with_retry(self._client, url, headers=headers)
+            return await get_with_retry(self._client, url, headers=headers)
         except httpx.TimeoutException as exc:
             raise ApiError(
                 504,
@@ -54,12 +98,8 @@ class GitHubAdapter:
                 "GitHub request failed",
             ) from exc
 
-        self._raise_for_status(response, full_name)
-        payload = self._decode_json(response)
-        return self._to_result(payload, response.headers)
-
     @staticmethod
-    def _raise_for_status(response: httpx.Response, full_name: str) -> None:
+    def _raise_for_status(response: httpx.Response, subject: str) -> None:
         status = response.status_code
         if status == 200:
             return
@@ -67,7 +107,7 @@ class GitHubAdapter:
             raise ApiError(
                 404,
                 ErrorCode.NOT_FOUND,
-                f"GitHub repository not found: {full_name}",
+                f"GitHub resource not found: {subject}",
                 upstream_status=status,
             )
         if status in {403, 429}:
@@ -92,7 +132,7 @@ class GitHubAdapter:
         )
 
     @staticmethod
-    def _decode_json(response: httpx.Response) -> dict[str, Any]:
+    def _decode_json(response: httpx.Response) -> object:
         content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
         if content_type != "application/json":
             raise ApiError(
@@ -101,13 +141,16 @@ class GitHubAdapter:
                 "GitHub returned a non-JSON response",
             )
         try:
-            payload = response.json()
+            return response.json()
         except ValueError as exc:
             raise ApiError(
                 502,
                 ErrorCode.PARSE_FAILED,
                 "GitHub returned invalid JSON",
             ) from exc
+
+    @staticmethod
+    def _as_dict(payload: object) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ApiError(
                 502,
@@ -159,10 +202,7 @@ class GitHubAdapter:
                 updated_at=payload.get("updated_at"),
                 pushed_at=payload.get("pushed_at"),
                 fetched_at=datetime.now(UTC),
-                metadata=OssMetadata(
-                    etag=headers.get("etag"),
-                    rate_limit_remaining=_int_or_none(headers.get("x-ratelimit-remaining")),
-                ),
+                metadata=_metadata(headers),
             )
         except ValidationError as exc:
             raise ApiError(
@@ -170,6 +210,133 @@ class GitHubAdapter:
                 ErrorCode.PARSE_FAILED,
                 "GitHub repository response failed schema validation",
             ) from exc
+
+    @staticmethod
+    def _to_release(
+        raw: object,
+        repository: str,
+        headers: httpx.Headers,
+    ) -> GitHubReleaseResult:
+        if not isinstance(raw, dict):
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "GitHub releases response contains an unexpected entry",
+            )
+        missing = [
+            name
+            for name in ("tag_name", "html_url")
+            if not isinstance(raw.get(name), str) or not raw[name]
+        ]
+        if not isinstance(raw.get("id"), int):
+            missing.append("id")
+        if missing:
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                f"GitHub release response missing field: {', '.join(missing)}",
+            )
+
+        name = _optional_str(raw.get("name"))
+        try:
+            return GitHubReleaseResult(
+                source="github",
+                source_url=raw["html_url"],
+                url=raw["html_url"],
+                title=name or raw["tag_name"],
+                repository=repository,
+                release_id=raw["id"],
+                tag_name=raw["tag_name"],
+                name=name,
+                body=_optional_str(raw.get("body")),
+                draft=raw.get("draft") is True,
+                prerelease=raw.get("prerelease") is True,
+                created_at=raw.get("created_at"),
+                published_at=raw.get("published_at"),
+                fetched_at=datetime.now(UTC),
+                metadata=_metadata(headers),
+            )
+        except ValidationError as exc:
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "GitHub release response failed schema validation",
+            ) from exc
+
+    @staticmethod
+    def _to_file(
+        payload: dict[str, Any],
+        repository: str,
+        commit_sha: str,
+        path: str,
+        headers: httpx.Headers,
+    ) -> GitHubCodeResult:
+        if payload.get("type") != "file":
+            raise ApiError(
+                400,
+                ErrorCode.INVALID_REQUEST,
+                f"GitHub path is not a file: {path}",
+            )
+        if payload.get("encoding") != "base64":
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "GitHub file response missing field: encoding",
+            )
+        encoded_content = payload.get("content")
+        if not isinstance(encoded_content, str):
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "GitHub file response missing field: content",
+            )
+        try:
+            raw_bytes = base64.b64decode(encoded_content)
+        except (binascii.Error, ValueError) as exc:
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "GitHub file response contains invalid base64",
+            ) from exc
+        try:
+            content = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "GitHub file is not UTF-8 text",
+            ) from exc
+
+        permalink = f"https://github.com/{repository}/blob/{commit_sha}/{quote(path, safe='/')}"
+        size = payload.get("size")
+        try:
+            return GitHubCodeResult(
+                source="github",
+                source_url=permalink,
+                url=permalink,
+                title=_optional_str(payload.get("name")) or path.rsplit("/", 1)[-1],
+                repository=repository,
+                commit_sha=commit_sha,
+                path=path,
+                content=content,
+                size=size if isinstance(size, int) else len(raw_bytes),
+                blob_sha=_optional_str(payload.get("sha")),
+                fetched_at=datetime.now(UTC),
+                metadata=_metadata(headers),
+            )
+        except ValidationError as exc:
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "GitHub file response failed schema validation",
+            ) from exc
+
+
+def _metadata(headers: httpx.Headers) -> OssMetadata:
+    return OssMetadata(
+        etag=headers.get("etag"),
+        rate_limit_remaining=_int_or_none(headers.get("x-ratelimit-remaining")),
+    )
 
 
 def _optional_str(value: object) -> str | None:

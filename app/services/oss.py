@@ -10,7 +10,9 @@ from app.adapters.osv import OsvAdapter
 from app.config import Settings
 from app.models.oss import (
     OssDepsDevQuery,
+    OssGithubCodeQuery,
     OssGithubQuery,
+    OssGithubReleasesQuery,
     OssOsvQuery,
     OssSearchResponse,
     SourceStatus,
@@ -27,6 +29,39 @@ class OssService:
         result = await self._github.get_repository(repository)
         return OssSearchResponse(
             query=OssGithubQuery(provider="github", repository=result.full_name),
+            results=[result],
+            sources=[SourceStatus(name="github", status="ok")],
+        )
+
+    async def search_releases(self, repository: str, limit: int) -> OssSearchResponse:
+        results = await self._github.get_releases(repository, limit)
+        return OssSearchResponse(
+            query=OssGithubReleasesQuery(
+                provider="github",
+                kind="releases",
+                repository=repository,
+                limit=limit,
+            ),
+            results=list(results),
+            sources=[SourceStatus(name="github", status="ok")],
+            reason=None if results else "no releases found",
+        )
+
+    async def search_code(
+        self,
+        repository: str,
+        commit_sha: str,
+        path: str,
+    ) -> OssSearchResponse:
+        result = await self._github.get_file(repository, commit_sha, path)
+        return OssSearchResponse(
+            query=OssGithubCodeQuery(
+                provider="github",
+                kind="code",
+                repository=repository,
+                commit_sha=commit_sha,
+                path=path,
+            ),
             results=[result],
             sources=[SourceStatus(name="github", status="ok")],
         )

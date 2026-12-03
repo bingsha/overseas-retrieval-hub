@@ -43,7 +43,28 @@ class OssDepsDevQuery(BaseModel):
     version: str
 
 
-OssSearchQuery = OssGithubQuery | OssOsvQuery | OssDepsDevQuery
+class OssGithubReleasesQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["github"] = "github"
+    kind: Literal["releases"] = "releases"
+    repository: str
+    limit: int = 10
+
+
+class OssGithubCodeQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["github"] = "github"
+    kind: Literal["code"] = "code"
+    repository: str
+    commit_sha: str
+    path: str
+
+
+OssSearchQuery = (
+    OssGithubQuery | OssGithubReleasesQuery | OssGithubCodeQuery | OssOsvQuery | OssDepsDevQuery
+)
 
 
 class OssMetadata(BaseModel):
@@ -73,6 +94,45 @@ class OssRepositoryResult(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     pushed_at: datetime | None = None
+    fetched_at: datetime
+    cached: bool = False
+    metadata: OssMetadata = Field(default_factory=OssMetadata)
+
+
+class GitHubReleaseResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["github"] = "github"
+    source_url: str
+    url: str
+    title: str
+    repository: str
+    release_id: int
+    tag_name: str
+    name: str | None = None
+    body: str | None = None
+    draft: bool = False
+    prerelease: bool = False
+    created_at: datetime | None = None
+    published_at: datetime | None = None
+    fetched_at: datetime
+    cached: bool = False
+    metadata: OssMetadata = Field(default_factory=OssMetadata)
+
+
+class GitHubCodeResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["github"] = "github"
+    source_url: str
+    url: str
+    title: str
+    repository: str
+    commit_sha: str
+    path: str
+    content: str
+    size: int = 0
+    blob_sha: str | None = None
     fetched_at: datetime
     cached: bool = False
     metadata: OssMetadata = Field(default_factory=OssMetadata)
@@ -145,7 +205,13 @@ class DepsDevPackageResult(BaseModel):
     metadata: DepsDevMetadata
 
 
-OssResult = OssRepositoryResult | OsvVulnerabilityResult | DepsDevPackageResult
+OssResult = (
+    OssRepositoryResult
+    | GitHubReleaseResult
+    | GitHubCodeResult
+    | OsvVulnerabilityResult
+    | DepsDevPackageResult
+)
 
 
 class SourceStatus(BaseModel):
@@ -160,3 +226,4 @@ class OssSearchResponse(BaseModel):
     sources: list[SourceStatus]
     degraded: bool = False
     partial: bool = False
+    reason: str | None = None

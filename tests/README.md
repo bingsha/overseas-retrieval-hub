@@ -8,10 +8,10 @@
 | `test_config.py` | 配置默认值、`RETRIEVAL_API_TOKEN` 别名、令牌脱敏、数值边界与日志级别校验 |
 | `test_health.py` | `/healthz` 公开探活、`/v1/health` 鉴权通过/拒绝、未配置令牌失败关闭、request_id 回传、HTTP 客户端生命周期 |
 | `test_logging.py` | JSON 日志字段、请求 ID 关联、访问字段、handler 幂等 |
-| `test_github_adapter.py` | GitHub 适配器字段映射、令牌按需发送、缺字段、404、429 重试、403 限流、5xx 重试耗尽、超时、非 JSON |
+| `test_github_adapter.py` | GitHub 适配器仓库字段映射、令牌按需发送、404、429 重试、403 限流、5xx、超时、非 JSON；Release 列表映射与空列表；文件内容与永久链接、目录/二进制/缺字段 |
 | `test_osv_adapter.py` | OSV 适配器请求构造、漏洞与修复版本映射、空结果不伪造、缺 ID、429 不重试、5xx、超时、非 JSON |
 | `test_deps_dev_adapter.py` | deps.dev 适配器版本与依赖映射、生态归一、作用域包编码、不支持生态、缺字段、404、429、5xx、超时、非 JSON |
-| `test_oss_api.py` | `/v1/oss/search` 鉴权、provider 与参数校验、GitHub/OSV/deps.dev 成功响应、空结果与上游错误映射 |
+| `test_oss_api.py` | `/v1/oss/search` 鉴权、provider/kind/参数校验、GitHub 仓库/Release/代码、OSV、deps.dev 成功响应、空结果 `reason` 与上游错误映射 |
 | `test_skills_format.py` | `.agents/skills/` 是否符合 Agent Skills 规范：frontmatter 字段与长度、`name` 与目录同名、正文行数、引用可达且不超过一层、无嵌套 skill |
 | `test_coverage_gate.py` | `.agents/scripts/coverage_gate.py` 的 Cobertura 解析、路径归一、改动行计算 |
 

@@ -1,6 +1,6 @@
 # 实施路线与验收标准
 
-每个阶段先形成可运行、可评测的最小闭环，再增加数据源或检索复杂度。阶段 0 已完成。阶段 1 进行中：已实现 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查，以及 GitHub 仓库查询、OSV 漏洞查询和 deps.dev 包查询（`/v1/oss/search`）；其余垂直检索端点尚未开始。
+每个阶段先形成可运行、可评测的最小闭环，再增加数据源或检索复杂度。阶段 0 已完成。阶段 1 进行中：已实现 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查，以及 GitHub 仓库查询、Release 列表、按 commit SHA 的代码检索、OSV 漏洞查询和 deps.dev 包查询（`/v1/oss/search`）；Issue 与其他垂直检索端点尚未开始。
 
 ## 阶段 0：设计基线
 
@@ -18,7 +18,7 @@
 优先实现：
 
 1. FastAPI 项目、统一配置、鉴权、结构化日志和健康检查；
-2. GitHub 仓库查询，随后按需增加 Release、Issue、文件和代码搜索；
+2. GitHub 仓库查询，以及 Release 列表和按 commit SHA 的代码文件读取；Issue、代码关键词搜索按需后续增加；
 3. OSV 与 deps.dev 查询；
 4. OpenAlex 查询，再按字段缺口增加 Crossref、Semantic Scholar 和 arXiv；
 5. 一个电商数据源及一个小型 watchlist；
