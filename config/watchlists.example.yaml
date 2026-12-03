@@ -1,0 +1,41 @@
+version: 1
+
+ecommerce:
+  enabled: false
+  update_interval_seconds: 86400
+  items:
+    - marketplace: amazon_us
+      asin: REPLACE_WITH_ASIN
+      priority: high
+
+oss:
+  enabled: false
+  update_interval_seconds: 86400
+  repositories:
+    - name: fastapi/fastapi
+      include:
+        - metadata
+        - readme
+        - docs
+        - releases
+    - name: encode/httpx
+      include:
+        - metadata
+        - readme
+        - docs
+        - releases
+
+scholar:
+  enabled: false
+  update_interval_seconds: 86400
+  max_results_per_query: 20
+  queries:
+    - retrieval augmented generation
+    - large language model agents
+
+web:
+  enabled: false
+  update_interval_seconds: 86400
+  allowed_domains:
+    - docs.github.com
+    - arxiv.org
