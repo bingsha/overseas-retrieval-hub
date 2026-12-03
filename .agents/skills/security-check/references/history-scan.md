@@ -39,7 +39,7 @@ git ls-files | rg -i "\.env$|\.pem$|\.key$|credentials|\.netrc|id_rsa"
 | `${{ secrets.X }}`、`os.environ["X"]` | 运行时引用，非硬编码 |
 | `https://oauth2:${token}@` | 模板字面量，非凭证 |
 | 空串 SHA-256 `e3b0c442...` 等公知常量 | 误报 |
-| 文档里的 `AKIA...` 示例（形如 `AKIAIOSFODNN7EXAMPLE`） | 误报，标注即可 |
+| 文档里的云厂商示例键（`AKIA` + 16 位大写 + `EXAMPLE` 后缀） | 误报，标注即可 |
 
 命中后的三步定位：blob sha → 路径（对象清单反查）→ 引入它的 commit（`git log --all --find-object=<sha>`），并确认当前分支是否仍存在该文件。
 

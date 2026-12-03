@@ -109,6 +109,6 @@
 
 - [ ] `python -m pytest` 通过，或明确说明为何跳过
 - [ ] `ruff check .` 与 `ruff format --check .` 通过
-- [ ] 本轮改动行覆盖率 ≥ 80%（`python .agents/scripts/coverage_gate.py`）
+- [ ] 本轮改动行覆盖率 ≥ 80%：先 `python -m pytest --cov=app --cov-report=xml:coverage.xml`，再 `python .agents/scripts/coverage_gate.py --coverage coverage.xml`（`app/` 尚无代码时该步为 N/A，须在交付里写明）
 - [ ] `git status` 只含预期文件
 - [ ] 需要发到远端的正文已过 `python .agents/scripts/secret_scan.py <file>`

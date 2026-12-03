@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
@@ -100,3 +101,72 @@ def test_changed_lines_ignores_outside_include(sample_repo: Path) -> None:
     changed = coverage_gate.changed_lines(sample_repo, base, "app/")
 
     assert changed == {}
+
+
+def run_gate(repo: Path, report: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "--repo",
+            str(repo),
+            "--coverage",
+            str(report),
+            "--base",
+            "HEAD",
+            *extra,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
+def write_report(path: Path, entries: dict[str, dict[int, int]]) -> Path:
+    classes = []
+    for filename, lines in entries.items():
+        body = "".join(f'<line number="{n}" hits="{h}"/>' for n, h in sorted(lines.items()))
+        classes.append(f'<class filename="{filename}"><lines>{body}</lines></class>')
+    path.write_text(
+        "<?xml version='1.0'?><coverage><packages><package name='app'><classes>"
+        + "".join(classes)
+        + "</classes></package></packages></coverage>",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_lines_absent_from_report_are_not_measurable(sample_repo: Path) -> None:
+    """注释与空行不进覆盖率报告，不应把分母撑大。"""
+    app = sample_repo / "app"
+    app.mkdir()
+    (app / "mod.py").write_text("a = 1\n# 注释行\nb = 2\n", encoding="utf-8")
+    report = write_report(sample_repo / "coverage.xml", {"app/mod.py": {1: 1, 3: 1}})
+
+    result = run_gate(sample_repo, report)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "100.0%" in result.stdout
+
+
+def test_uncollected_file_counts_every_line_as_missed(sample_repo: Path) -> None:
+    """整文件未被测试采集时，改动行全部计入分母且算未覆盖。"""
+    app = sample_repo / "app"
+    app.mkdir()
+    (app / "mod.py").write_text("a = 1\nb = 2\n", encoding="utf-8")
+    (app / "orphan.py").write_text("x = 1\ny = 2\nz = 3\n", encoding="utf-8")
+    report = write_report(sample_repo / "coverage.xml", {"app/mod.py": {1: 1, 2: 1}})
+
+    result = run_gate(sample_repo, report)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "未进报告" in result.stdout
+    assert "2/5" in result.stdout
+
+
+def test_missing_report_exits_two(sample_repo: Path) -> None:
+    result = run_gate(sample_repo, sample_repo / "nope.xml")
+
+    assert result.returncode == 2
+    assert "无法测量" in result.stderr

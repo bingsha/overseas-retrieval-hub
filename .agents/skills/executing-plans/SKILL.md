@@ -22,7 +22,7 @@ Load plan, review critically, execute tasks in batches, report for review betwee
 1. Read plan file
 2. Review critically - identify any questions or concerns about the plan
 3. If concerns: Raise them with your human partner before starting
-4. If no concerns: 建立任务清单（todo_write）并继续
+4. If no concerns: 把任务写入会话待办清单并继续
 
 ### Step 2: Execute Batch
 **Default: First 3 tasks**
@@ -49,7 +49,7 @@ Based on feedback:
 
 After all tasks complete and verified:
 - Announce: "I'm using the finishing-a-development-branch skill to complete this work."
-- **REQUIRED SUB-SKILL:** Use finishing-a-development-branch
+- **REQUIRED SUB-SKILL:** 收尾：合并或开 PR（finishing-a-development-branch）
 - Follow that skill to verify tests, present options, execute choice
 
 ## When to Stop and Ask for Help
@@ -82,6 +82,6 @@ After all tasks complete and verified:
 ## Integration
 
 **Required workflow skills:**
-- **using-git-worktrees** - REQUIRED: Set up isolated workspace before starting
+- 分支隔离 - REQUIRED：从 main 切 eat-<desc> / ix-<desc> 分支后再动手（本仓不使用 git worktree）
 - **writing-plans** - Creates the plan this skill executes
 - **finishing-a-development-branch** - Complete development after all tasks

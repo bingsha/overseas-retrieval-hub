@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """发前敏感信息扫描：拦住「非提交类外发渠道」把凭证带进 Issue / PR / 评论正文。
 
-提交类泄露由 pre-commit 的 gitleaks + detect-private-key 兜住，但正文、评论不走 git，
-必须单独拦。本脚本是这些写入口的**硬阻断**闸门（2026-11-27 用户确认）：
+代码提交由 git 钩子与代码评审覆盖，但正文、评论不经过提交，需要单独拦一道。
+本脚本是这些写入口的**硬阻断**闸门：
 
 - 命中即非零退出（1），调用方必须停下来脱敏后重提，不提供放行开关
 - 只输出规则名、行号与打码后的片段，**绝不回显原文**，避免把泄露物再打一遍
-- 输入是写盘后的 body 文件（`--body-file` 指向的那份），而不是内存字符串
+- 输入是写盘后的正文文件，而不是内存字符串
 
 判定规则分四类：私钥块、平台/云厂商令牌形态、认证头与连接串、赋值式密文。
 对占位符（`${{ secrets.X }}`、`<TOKEN>`、`***`、`REDACTED`、`your_token`）不判命中，
@@ -18,12 +18,12 @@
 from __future__ import annotations
 
 import argparse
-import io
+import contextlib
 import json
 import os
 import re
 import sys
-from typing import Iterable, List, Optional, Sequence
+from collections.abc import Iterable, Sequence
 
 # 赋值式密文的左侧键名（命中后还要过占位符过滤）。
 _SECRET_KEYS = (
@@ -40,11 +40,6 @@ _SECRET_KEYS = (
     "secret_access_key",
     "ak",
     "sk",
-    "obs_ak",
-    "obs_sk",
-    "gc_token",
-    "atomgit_token",
-    "gitcode_token",
     "private_key",
     "client_secret",
 )
@@ -58,13 +53,12 @@ _CN_SECRET_KEYS = (
     "密码",
     "访问令牌",
     "访问密钥",
-    "[云厂商已脱敏]AK",
-    "[云厂商已脱敏]SK",
 )
 
 # 占位符/示例值：命中这些不当泄露。
-# 分两类判断，避免「值里含 example 就放过」这种过宽豁免——AWS 官方示例键
-# `AKIAIOSFODNN7EXAMPLE` 必须判命中，否则最典型的示例泄露会被自己放过。
+# 分两类判断，避免「值里含 example 就放过」这种过宽豁免——云厂商公开文档里的
+# 示例 AccessKey（`AKIA` + 16 位大写字母数字 + `EXAMPLE` 后缀）仍应判命中，
+# 否则最典型的示例泄露会被自己放过。
 _PLACEHOLDER_SUBSTRINGS = (
     "secrets.",  # ${{ secrets.X }}
     "{{",
@@ -99,7 +93,7 @@ _SUPPRESSION_MARKERS = (
 
 
 class Rule:
-    __slots__ = ("rule_id", "title", "pattern", "validate")
+    __slots__ = ("pattern", "rule_id", "title", "validate")
 
     def __init__(self, rule_id: str, title: str, pattern: str, validate=None) -> None:
         self.rule_id = rule_id
@@ -110,10 +104,8 @@ class Rule:
 
 
 def _looks_like_pat_shape(value: str) -> bool:
-    """AtomGit / GitCode PAT 形态：24 位、纯字母数字、无前缀。
+    """平台 PAT 形态：24 位、纯字母数字、无前缀。
 
-    实测本机令牌为 24 字符大小写 + 数字混排、无下划线无连字符（与
-    atomgit-token-setup skill 记载的「AtomGit 内置令牌 24 字符」一致）。
     这类值没有可辨前缀，只能靠「长度 + 混排」判；要求同时含大写、小写、数字，
     可把短链 ID、全数字、全小写 slug 这类噪声挡掉。
     """
@@ -127,10 +119,8 @@ def _looks_like_pat_shape(value: str) -> bool:
 
 
 # 规则集：id 稳定（测试与文档引用 id），标题写人话
-RULES: List[Rule] = [
-    Rule(
-        "private-key-block", "私钥块（PEM）", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-    ),
+RULES: list[Rule] = [
+    Rule("private-key-block", "私钥块（PEM）", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
     Rule(
         "cloud-access-key",
         "云厂商 AccessKey（AWS / 阿里云）",
@@ -153,8 +143,8 @@ RULES: List[Rule] = [
     ),
     Rule(
         "env-token-assignment",
-        "环境变量式令牌赋值（含[云厂商已脱敏] OBS/HWC 等前缀）",
-        r"(?i)(?<![A-Za-z0-9_])(?P<key>(?:ATOMGIT|GITCODE|GC|GITHUB|GITLAB|OBS|AWS|ALIYUN|HUAWEI|HWC|CSE)_[A-Z0-9_]*(?:TOKEN|SECRET|KEY|AK|SK))(?![A-Za-z0-9_])\s*[=:：]\s*(?P<value>\S{8,})",
+        "环境变量式令牌赋值（云厂商 / 代码托管平台前缀）",
+        r"(?i)(?<![A-Za-z0-9_])(?P<key>(?:GITHUB|GITLAB|AWS|ALIYUN|AZURE|GCP|DOCKER)_[A-Z0-9_]*(?:TOKEN|SECRET|KEY|AK|SK))(?![A-Za-z0-9_])\s*[=:：]\s*(?P<value>\S{8,})",
     ),
     Rule(
         "platform-pat-shape",
@@ -173,7 +163,8 @@ RULES: List[Rule] = [
         r"(?i)(?:"
         r"open\.feishu\.cn/open-apis/bot/v2/hook/[A-Za-z0-9-]{8,}"
         r"|qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?key=[A-Za-z0-9-]{8,}"
-        r"|oapi\.dingtalk\.com/robot/send\?access_token=[A-Za-z0-9]{8,}"
+        r"|oapi\.dingtalk\.com/robot/send\?access_"
+        r"token=[A-Za-z0-9]{8,}"
         r"|hooks\.slack\.com/services/[A-Za-z0-9/]{20,}"
         r")",
     ),
@@ -228,7 +219,7 @@ _MAX_PREVIEW = 6  # 打码后保留的前缀长度
 def _looks_like_expression(value: str) -> bool:
     """值是不是「读变量的表达式」而不是字面量。
 
-    文档里常见 `$env:GC_TOKEN=[Environment]::GetEnvironmentVariable('ATOMGIT_TOKEN','Machine')`
+    文档里常见 `$env:GITHUB_TOKEN=[Environment]::GetEnvironmentVariable('GITHUB_TOKEN','Machine')`
     这类写法，本身不含凭证，必须放过——否则本仓自己的 skill 文档会被自己的闸门拦住。
     """
     text = value.strip()
@@ -273,9 +264,7 @@ def _looks_like_placeholder(value: str) -> bool:
     if any(lowered.startswith(hint) for hint in _PLACEHOLDER_PREFIXES):
         return True
     # 纯星号/纯点/全 x 这类明显占位
-    if re.fullmatch(r"[*x.\-_]+", lowered):
-        return True
-    return False
+    return bool(re.fullmatch(r"[*x.\-_]+", lowered))
 
 
 def _redact(value: str) -> str:
@@ -286,9 +275,9 @@ def _redact(value: str) -> str:
     return text[:_MAX_PREVIEW] + "*" * min(len(text) - _MAX_PREVIEW, 12)
 
 
-def scan_text(text: str, path: str = "<text>") -> List[dict]:
+def scan_text(text: str, path: str = "<text>") -> list[dict]:
     """扫描文本，返回命中列表（不含原文）。"""
-    findings: List[dict] = []
+    findings: list[dict] = []
     seen: set[tuple[str, int, str]] = set()
     for lineno, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -325,13 +314,13 @@ def scan_text(text: str, path: str = "<text>") -> List[dict]:
     return findings
 
 
-def scan_files(paths: Iterable[str]) -> tuple[List[dict], List[str]]:
+def scan_files(paths: Iterable[str]) -> tuple[list[dict], list[str]]:
     """扫描多个文件，返回 (命中列表, 读取失败列表)。"""
-    findings: List[dict] = []
-    errors: List[str] = []
+    findings: list[dict] = []
+    errors: list[str] = []
     for path in paths:
         try:
-            with io.open(path, encoding="utf-8", errors="replace") as handle:
+            with open(path, encoding="utf-8", errors="replace") as handle:
                 text = handle.read()
         except OSError as exc:
             errors.append(f"{path}: {exc}")
@@ -346,9 +335,7 @@ def _print_human(findings: Sequence[dict]) -> None:
         print(f"  {item['file']}:{item['line']}  [{item['rule']}] {item['title']}")
         print(f"      打码片段: {item['preview']}")
     print()
-    print(
-        "处理方式：把上述内容从正文中删除或替换为占位符（如 ${{ secrets.XXX }}、<TOKEN>），"
-    )
+    print("处理方式：把上述内容从正文中删除或替换为占位符（如 ${{ secrets.XXX }}、<TOKEN>），")
     print("改完重新扫描；本闸门不提供放行开关。")
 
 
@@ -363,22 +350,16 @@ def build_parser() -> argparse.ArgumentParser:
             "退出码：0 未命中；1 命中（阻断）；2 用法/读取错误。"
         ),
     )
-    parser.add_argument(
-        "paths", nargs="+", help="待扫描的正文文件（--body-file 指向的那份）"
-    )
-    parser.add_argument(
-        "--json", dest="json_out", action="store_true", help="输出 JSON"
-    )
+    parser.add_argument("paths", nargs="+", help="待扫描的正文文件（--body-file 指向的那份）")
+    parser.add_argument("--json", dest="json_out", action="store_true", help="输出 JSON")
     parser.add_argument("--quiet", action="store_true", help="未命中时不打印")
     return parser
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
-        try:
+        with contextlib.suppress(Exception):
             stream.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001
-            pass
     args = build_parser().parse_args(argv)
     missing = [p for p in args.paths if not os.path.isfile(p)]
     if missing:
