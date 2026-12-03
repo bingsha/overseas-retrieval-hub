@@ -61,14 +61,46 @@
 
 ```text
 .
-├─ app/                      # 预留给后续 FastAPI 实现
+├─ AGENTS.md                 # AI 编码 Agent 的项目指令（地图 + 硬规则）
+├─ app/                      # 预留给后续 FastAPI 实现；app/AGENTS.md 放实现层约束
 ├─ config/                   # 数据源和 watchlist 样例
 ├─ docs/                     # 架构、数据源、成本和路线图
 ├─ evals/                    # 电商、开源、学术评测样例
-├─ tests/                    # 预留给后续可运行测试
+├─ tests/                    # 可运行测试（skill 规范校验、覆盖率门禁的单测）
+├─ .agents/
+│  ├─ skills/                # 15 个流程与规则资产 skill，按需加载
+│  └─ scripts/               # secret_scan.py、coverage_gate.py
+├─ pyproject.toml            # ruff / pytest / coverage 配置
+├─ requirements-dev.txt      # 开发期依赖
 ├─ .env.example              # 环境变量样例，不含真实密钥
 └─ .gitignore
 ```
+
+## AI 协作资产
+
+本仓按业界通行做法维护 Agent 资产，而不是把规则堆进一个大文件：
+
+| 资产 | 作用 | 加载方式 |
+|---|---|---|
+| `AGENTS.md` | 项目地图、12 条成对硬规则、3 张决策表、2 个编号流程 | 每次会话常驻（约 120 行） |
+| `app/AGENTS.md` | FastAPI 实现层约束：分层、超时重试、SQLite、日志、测试 | 进入 `app/` 时自动加载 |
+| `.agents/skills/` | 15 个 skill，遵循 [Agent Skills 规范](https://agentskills.io/specification)：`name` 与目录同名、`description` ≤1024 字符、正文 <500 行 | 按 `description` 触发或显式调用 |
+| `.agents/scripts/secret_scan.py` | 发往远端的正文敏感信息闸门 | 手动 + 交付前必跑 |
+| `.agents/scripts/coverage_gate.py` | 增量行覆盖率门禁（阈值 80%） | `dev-quality` skill 调用 |
+
+技能分两类，不要混用：**流程类**（brainstorming / writing-plans / test-driven-development / systematic-debugging / verification-before-completion / dev-quality 等）规定"怎么做事"；**规则资产类**（python-standards / code-review-dimensions / security-check）提供"按什么标准判断"。技能索引与触发时机见 `AGENTS.md` 第 6 节。
+
+本地质量门禁：
+
+```bash
+python -m pytest
+ruff check . && ruff format --check .
+python -m pytest --cov=app --cov-report=xml:coverage.xml
+python .agents/scripts/coverage_gate.py --coverage coverage.xml
+python -m pytest tests/test_skills_format.py     # 校验 skill 是否仍符合规范
+```
+
+`.agents/skills/` 中的部分流程 skill 改编自 [obra/superpowers](https://github.com/obra/superpowers)（MIT），其余为适配本仓场景重写；`.agents/scripts/secret_scan.py` 沿用同类规则集并补入 GitHub 令牌形态。
 
 ## 许可证
 
