@@ -2,7 +2,7 @@
 
 面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台已有的 1 核 1 GB 海外 VPS 上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
-> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查，以及 GitHub 仓库、Release、按 commit SHA 的代码检索、OSV 漏洞与 deps.dev 包查询；电商与学术检索端点尚未实现。
+> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询和 OpenAlex 学术检索；电商与其余学术数据源尚未实现。
 
 ## 建设原则
 
@@ -29,6 +29,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /v1/oss/search?provider=github&kind=code&repository=owner/name&commit_sha=<40位SHA>&path=README.md`：按完整 commit SHA 读取文件，返回 UTF-8 内容与含该 SHA 的永久链接。
 - `GET /v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0`：查询已知漏洞；`version` 可省略以查询该包的全部漏洞。
 - `GET /v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0`：返回包版本元数据、许可证与直接/间接依赖；生态支持 `PYPI`、`NPM`、`GO`、`MAVEN`、`CARGO`、`NUGET`（大小写不敏感）。
+- `GET /v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true&limit=10`：检索 OpenAlex 学术作品，返回 DOI、出版年、作者与开放获取链接；`OPENALEX_MAILTO` 可加入 polite pool。
 
 ```bash
 curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
@@ -45,6 +46,9 @@ curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
 
 curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0"
+
+curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true"
 ```
 
 ## 目标架构

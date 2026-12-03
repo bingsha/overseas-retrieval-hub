@@ -10,6 +10,7 @@ from fastapi import Header, Request
 from app.config import Settings
 from app.errors import ApiError, ErrorCode
 from app.services.oss import OssService, build_oss_service
+from app.services.scholar import ScholarService, build_scholar_service
 
 
 def get_settings(request: Request) -> Settings:
@@ -19,6 +20,22 @@ def get_settings(request: Request) -> Settings:
 
 def get_oss_service(request: Request) -> OssService:
     return build_oss_service(request.app.state.http_client, get_settings(request))
+
+
+def get_scholar_service(request: Request) -> ScholarService:
+    return build_scholar_service(request.app.state.http_client, get_settings(request))
+
+
+def require_query_param(name: str, value: str | None) -> str:
+    """Return a trimmed required query value or raise the unified 422 error."""
+    normalised = value.strip() if isinstance(value, str) else ""
+    if not normalised:
+        raise ApiError(
+            422,
+            ErrorCode.INVALID_REQUEST,
+            f"invalid request parameter: {name}",
+        )
+    return normalised
 
 
 async def require_token(

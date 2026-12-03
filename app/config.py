@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     github_base_url: str = "https://api.github.com"
     osv_base_url: str = "https://api.osv.dev"
     deps_dev_base_url: str = "https://api.deps.dev"
+    openalex_base_url: str = "https://api.openalex.org"
+    openalex_mailto: str = ""
     sqlite_path: Path = Path("./data/retrieval.db")
     searxng_base_url: str | None = None
     http_timeout_seconds: float = Field(default=20.0, gt=0)

@@ -12,6 +12,8 @@
 | `test_osv_adapter.py` | OSV 适配器请求构造、漏洞与修复版本映射、空结果不伪造、缺 ID、429 不重试、5xx、超时、非 JSON |
 | `test_deps_dev_adapter.py` | deps.dev 适配器版本与依赖映射、生态归一、作用域包编码、不支持生态、缺字段、404、429、5xx、超时、非 JSON |
 | `test_oss_api.py` | `/v1/oss/search` 鉴权、provider/kind/参数校验、GitHub 仓库/Release/代码、OSV、deps.dev 成功响应、空结果 `reason` 与上游错误映射 |
+| `test_openalex_adapter.py` | OpenAlex 适配器查询参数、字段映射、DOI 归一与去重、OA 链接校验、缺字段、429、5xx、超时、非 JSON |
+| `test_scholar_api.py` | `/v1/scholar/search` 鉴权、provider/query/limit 校验、成功响应、空结果 `reason` 与限流映射 |
 | `test_skills_format.py` | `.agents/skills/` 是否符合 Agent Skills 规范：frontmatter 字段与长度、`name` 与目录同名、正文行数、引用可达且不超过一层、无嵌套 skill |
 | `test_coverage_gate.py` | `.agents/scripts/coverage_gate.py` 的 Cobertura 解析、路径归一、改动行计算 |
 
