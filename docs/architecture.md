@@ -50,7 +50,7 @@ SearXNG 仅监听内网或本机，不直接暴露公网。Embedding、LLM、重
 | `/v1/fetch` | 抓取并清洗白名单或经鉴权请求的网页 | 正文、元数据、canonical URL、获取时间 |
 | `/v1/rag/query` | 查询已归档的白名单内容 | 相关 chunk、来源、位置及版本 |
 
-这些接口尚未实现。实现时应先写请求/响应 schema 和错误约定，再逐个接入数据源。
+上表的垂直检索接口尚未实现。实现时应先写请求/响应 schema 和错误约定，再逐个接入数据源。当前已提供基础骨架：`GET /healthz`（公开探活）与 `GET /v1/health`（需 Bearer 鉴权）；错误统一返回 `{"error": {"code", "message", "request_id", "upstream_status"}}`，不直接透传上游错误。
 
 ### 统一返回字段
 

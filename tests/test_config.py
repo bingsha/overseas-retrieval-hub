@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from app.config import Settings
+
+
+def test_defaults() -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.api_token.get_secret_value() == ""
+    assert settings.http_timeout_seconds == 20.0
+    assert settings.fetch_max_bytes == 5_000_000
+    assert settings.fetch_concurrency == 2
+    assert settings.log_level == "INFO"
+
+
+def test_api_token_reads_canonical_env_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RETRIEVAL_API_TOKEN", "from-env")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.api_token.get_secret_value() == "from-env"
+
+
+def test_token_is_masked_in_repr(settings: Settings) -> None:
+    assert "test-token" not in repr(settings)
+
+
+def test_log_level_is_normalised() -> None:
+    settings = Settings(_env_file=None, log_level="debug")
+
+    assert settings.log_level == "DEBUG"
+
+
+def test_log_level_rejects_unknown_value() -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, log_level="verbose")
+
+
+@pytest.mark.parametrize("concurrency", [0, 9])
+def test_fetch_concurrency_is_bounded(concurrency: int) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, fetch_concurrency=concurrency)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("http_timeout_seconds", 0), ("fetch_max_bytes", 0)],
+)
+def test_positive_limits(field: str, value: int) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{field: value})

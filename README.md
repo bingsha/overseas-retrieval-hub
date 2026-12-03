@@ -2,7 +2,7 @@
 
 面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台已有的 1 核 1 GB 海外 VPS 上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
-> 当前状态：设计阶段。仓库目前包含架构、数据源、预算、配置和评测样例，尚未实现可调用的 API 服务。
+> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志和健康检查；`/v1/ecommerce/search` 等垂直检索端点尚未实现。
 
 ## 建设原则
 
@@ -12,6 +12,18 @@
 - LLM、Embedding、复杂 PDF 解析和 JS 渲染默认放在 VPS 外。
 - 所有结果保留来源 URL、获取时间和必要的版本信息，不把缓存数据描述为实时数据。
 - 不抓取需要绕过验证码、付费墙或访问控制才能获得的数据。
+
+## 本地运行
+
+```bash
+python -m pip install -e .
+copy .env.example .env   # macOS/Linux 用 cp .env.example .env
+# 在 .env 中设置 RETRIEVAL_API_TOKEN
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+- `GET /healthz`：公开探活，返回服务版本与 UTC 时间。
+- `GET /v1/health`：需携带 `Authorization: Bearer <RETRIEVAL_API_TOKEN>`；服务端未配置令牌时返回 503，不会放行任何请求。
 
 ## 目标架构
 
@@ -62,11 +74,11 @@
 ```text
 .
 ├─ AGENTS.md                 # AI 编码 Agent 的项目指令（地图 + 硬规则）
-├─ app/                      # 预留给后续 FastAPI 实现；app/AGENTS.md 放实现层约束
+├─ app/                      # FastAPI 服务：config、api、models、http_client、main
 ├─ config/                   # 数据源和 watchlist 样例
 ├─ docs/                     # 架构、数据源、成本和路线图
 ├─ evals/                    # 电商、开源、学术评测样例
-├─ tests/                    # 可运行测试（skill 规范校验、覆盖率门禁的单测）
+├─ tests/                    # 应用测试与 skill 规范、覆盖率门禁单测
 ├─ .agents/
 │  ├─ skills/                # 15 个流程与规则资产 skill，按需加载
 │  └─ scripts/               # secret_scan.py、coverage_gate.py

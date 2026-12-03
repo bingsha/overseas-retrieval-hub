@@ -46,6 +46,69 @@ def test_load_report_reads_hits(tmp_path: Path) -> None:
     assert data["app/retrieval.py"] == {1: 1, 2: 0, 7: 3}
 
 
+def test_load_report_resolves_source_relative_filenames(tmp_path: Path) -> None:
+    """pytest-cov 会把文件名写成相对于 <source> 的形式。"""
+    report = tmp_path / "coverage.xml"
+    report.write_text(
+        """<?xml version="1.0"?>
+<coverage>
+  <sources>
+    <source>app</source>
+  </sources>
+  <packages>
+    <package name="app">
+      <classes>
+        <class filename="retrieval.py">
+          <lines>
+            <line number="1" hits="1"/>
+            <line number="2" hits="0"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>
+""",
+        encoding="utf-8",
+    )
+
+    data = coverage_gate.load_report(report)
+
+    assert data["app/retrieval.py"] == {1: 1, 2: 0}
+
+
+def test_load_report_resolves_absolute_source_root(tmp_path: Path) -> None:
+    """pytest-cov 在 Windows 上把 <source> 写成绝对路径。"""
+    repo = tmp_path / "repo"
+    (repo / "app").mkdir(parents=True)
+    report = repo / "coverage.xml"
+    report.write_text(
+        f"""<?xml version="1.0"?>
+<coverage>
+  <sources>
+    <source>{repo.as_posix()}/app</source>
+  </sources>
+  <packages>
+    <package name="app">
+      <classes>
+        <class filename="config.py">
+          <lines>
+            <line number="1" hits="1"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>
+""",
+        encoding="utf-8",
+    )
+
+    data = coverage_gate.load_report(report, repo)
+
+    assert data["app/config.py"] == {1: 1}
+
+
 def test_load_report_rejects_broken_xml(tmp_path: Path) -> None:
     report = tmp_path / "coverage.xml"
     report.write_text("<coverage><packages>", encoding="utf-8")

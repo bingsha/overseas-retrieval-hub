@@ -4,6 +4,10 @@
 
 | 文件 | 覆盖内容 |
 |---|---|
+| `conftest.py` | 测试用 `Settings`：固定假令牌、`ERROR` 日志级别、不读取 `.env` |
+| `test_config.py` | 配置默认值、`RETRIEVAL_API_TOKEN` 别名、令牌脱敏、数值边界与日志级别校验 |
+| `test_health.py` | `/healthz` 公开探活、`/v1/health` 鉴权通过/拒绝、未配置令牌失败关闭、request_id 回传、HTTP 客户端生命周期 |
+| `test_logging.py` | JSON 日志字段、请求 ID 关联、访问字段、handler 幂等 |
 | `test_skills_format.py` | `.agents/skills/` 是否符合 Agent Skills 规范：frontmatter 字段与长度、`name` 与目录同名、正文行数、引用可达且不超过一层、无嵌套 skill |
 | `test_coverage_gate.py` | `.agents/scripts/coverage_gate.py` 的 Cobertura 解析、路径归一、改动行计算 |
 

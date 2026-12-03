@@ -1,0 +1,97 @@
+"""FastAPI application factory and process entry point."""
+
+from __future__ import annotations
+
+import logging
+import time
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.responses import Response
+
+from app import __version__
+from app.api.router import api_router
+from app.config import Settings, get_settings
+from app.errors import ApiError
+from app.http_client import build_http_client
+from app.logging_config import request_id_var, setup_logging
+from app.models.errors import ErrorDetail, ErrorEnvelope
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+access_logger = logging.getLogger("app.access")
+
+
+class RequestContextMiddleware(BaseHTTPMiddleware):
+    """Attach a request id, emit one structured access log per request."""
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        request_id = request.headers.get("X-Request-ID") or uuid4().hex
+        token = request_id_var.set(request_id)
+        started = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers["X-Request-ID"] = request_id
+            return response
+        finally:
+            access_logger.info(
+                "request completed",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": status_code,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                },
+            )
+            request_id_var.reset(token)
+
+
+async def _api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
+    envelope = ErrorEnvelope(
+        error=ErrorDetail(
+            code=exc.code,
+            message=exc.message,
+            request_id=request_id_var.get(),
+            upstream_status=exc.upstream_status,
+        )
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=envelope.model_dump(mode="json"),
+        headers=exc.headers,
+    )
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the ASGI app; tests inject settings instead of reading the env."""
+    resolved = settings or get_settings()
+    setup_logging(resolved.log_level)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        application.state.http_client = build_http_client(resolved)
+        try:
+            yield
+        finally:
+            await application.state.http_client.aclose()
+
+    app = FastAPI(
+        title="Overseas Retrieval Hub",
+        version=__version__,
+        lifespan=lifespan,
+    )
+    app.state.settings = resolved
+    app.add_middleware(RequestContextMiddleware)
+    app.add_exception_handler(ApiError, _api_error_handler)  # type: ignore[arg-type]
+    app.include_router(api_router)
+    return app
+
+
+app = create_app()

@@ -1,5 +1,16 @@
 # 应用目录
 
-此目录预留给后续 FastAPI 服务实现，目前没有应用代码或可启动命令。
+FastAPI 服务实现区。当前为阶段 1 骨架，尚未接入垂直检索数据源。
 
-实现顺序见 [实施路线](../docs/roadmap.md)。第一阶段先建立统一配置、鉴权、错误模型、垂直数据源适配器与 SQLite 缓存，不提前引入浏览器、本地模型或独立向量数据库。
+```text
+app/
+├── api/          # 路由与依赖：health、Bearer 鉴权
+├── models/       # pydantic 模型：健康检查、错误信封
+├── config.py     # 环境变量与 .env 配置
+├── errors.py     # 稳定错误码与 ApiError
+├── http_client.py # 进程级 httpx.AsyncClient 构造
+├── logging_config.py # JSON 结构化日志
+└── main.py       # 应用工厂、request_id 中间件、错误映射
+```
+
+启动与端点说明见 [README.md](../README.md)。后续按 [实施路线](../docs/roadmap.md) 增加 GitHub、OSV、deps.dev 与学术数据源适配器。
