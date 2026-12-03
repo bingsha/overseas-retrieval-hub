@@ -12,6 +12,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -105,17 +106,13 @@ def normalise(path: str) -> str:
 
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
-        try:
+        with contextlib.suppress(Exception):
             stream.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001
-            pass
     if sys.platform == "win32":
-        try:
+        with contextlib.suppress(Exception):
             import ctypes
 
             ctypes.windll.kernel32.SetConsoleOutputCP(65001)
-        except Exception:  # noqa: BLE001
-            pass
 
     parser = argparse.ArgumentParser(description="增量行覆盖率门禁")
     parser.add_argument("--repo", default=".", help="仓库路径（默认当前目录）")
@@ -134,7 +131,10 @@ def main() -> int:
 
     if not report_path.exists():
         print(f"[coverage-gate] 无法测量：报告不存在 {report_path}", file=sys.stderr)
-        print("[coverage-gate] 先运行 pytest --cov=app --cov-report=xml:coverage.xml", file=sys.stderr)
+        print(
+            "[coverage-gate] 先运行 pytest --cov=app --cov-report=xml:coverage.xml",
+            file=sys.stderr,
+        )
         return 2
 
     try:
@@ -157,8 +157,17 @@ def main() -> int:
         hits = report.get(normalise(path))
         if hits is None and not path.endswith(".py"):
             continue
-        file_measurable = len(lines)
-        file_covered = sum(1 for line in lines if hits and hits.get(line, 0) > 0)
+        if hits is None:
+            # 文件整体未被采集：改动行全部计入分母，且全部算未覆盖。
+            file_measurable = len(lines)
+            file_covered = 0
+            collected = False
+        else:
+            # 只统计出现在报告里的行：注释与空行不进报告，天然被排除。
+            measured = {line for line in lines if line in hits}
+            file_measurable = len(measured)
+            file_covered = sum(1 for line in measured if hits.get(line, 0) > 0)
+            collected = True
         measurable += file_measurable
         covered += file_covered
         detail.append(
@@ -166,7 +175,7 @@ def main() -> int:
                 "file": path,
                 "measurable": file_measurable,
                 "covered": file_covered,
-                "collected": hits is not None,
+                "collected": collected,
             }
         )
 
@@ -176,8 +185,10 @@ def main() -> int:
 
     ratio = covered / measurable * 100
     status = "PASS" if ratio >= args.threshold else "FAIL"
-    print(f"[coverage-gate] {status} 增量行覆盖率 {ratio:.1f}% "
-          f"= {covered}/{measurable} 行（阈值 {args.threshold:.0f}%，基线 {base[:8]}）")
+    print(
+        f"[coverage-gate] {status} 增量行覆盖率 {ratio:.1f}% "
+        f"= {covered}/{measurable} 行（阈值 {args.threshold:.0f}%，基线 {base[:8]}）"
+    )
     for item in detail:
         note = "" if item["collected"] else "  ⚠ 未进报告，按未覆盖计"
         print(f"  {item['file']}: {item['covered']}/{item['measurable']}{note}")
@@ -194,7 +205,9 @@ def main() -> int:
             "base": base,
             "files": detail,
         }
-        Path(args.json_out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        Path(args.json_out).write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
 
     return 0 if status == "PASS" else 1
 

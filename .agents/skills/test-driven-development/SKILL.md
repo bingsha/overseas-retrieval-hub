@@ -292,40 +292,39 @@ Tests-first force edge case discovery before implementing. Tests-after verify yo
 
 ## Example: Bug Fix
 
-**Bug:** Empty email accepted
+**Bug:** 空邮箱被接受
 
 **RED**
-```typescript
-test('rejects empty email', async () => {
-  const result = await submitForm({ email: '' });
-  expect(result.error).toBe('Email required');
-});
+```python
+def test_rejects_empty_email() -> None:
+    result = submit_form(email="")
+
+    assert result.error == "Email required"
 ```
 
 **Verify RED**
 ```bash
-$ npm test
-FAIL: expected 'Email required', got undefined
+$ python -m pytest tests/test_forms.py -q
+FAILED tests/test_forms.py::test_rejects_empty_email
+E   assert None == 'Email required'
 ```
 
 **GREEN**
-```typescript
-function submitForm(data: FormData) {
-  if (!data.email?.trim()) {
-    return { error: 'Email required' };
-  }
-  // ...
-}
+```python
+def submit_form(*, email: str) -> FormResult:
+    if not email.strip():
+        return FormResult(error="Email required")
+    ...
 ```
 
 **Verify GREEN**
 ```bash
-$ npm test
-PASS
+$ python -m pytest tests/test_forms.py -q
+1 passed
 ```
 
 **REFACTOR**
-Extract validation for multiple fields if needed.
+需要校验多个字段时，把它抽成独立的校验函数；测试保持不变。
 
 ## Verification Checklist
 
@@ -359,7 +358,7 @@ Never fix bugs without a test.
 
 ## Testing Anti-Patterns
 
-When adding mocks or test utilities, read @testing-anti-patterns.md to avoid common pitfalls:
+When adding mocks or test utilities, read references/testing-anti-patterns.md to avoid common pitfalls:
 - Testing mock behavior instead of real behavior
 - Adding test-only methods to production classes
 - Mocking without understanding dependencies

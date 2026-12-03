@@ -1,203 +1,80 @@
 ---
 name: finishing-a-development-branch
-description: 实现完成且测试通过后的收尾决策：合并、开 PR、还是清理分支，按结构化选项执行。
+description: 实现完成且测试通过后的收尾决策：合并、开 PR、保留分支还是丢弃，按结构化选项执行并清理。
 license: MIT
 metadata:
-  origin: obra/superpowers
+  origin: obra/superpowers（改写为分支流程）
 ---
 
-# Finishing a Development Branch
+# 收尾一个开发分支
 
-## Overview
+前提：实现完成、测试通过、评审意见已处理。此时唯一要回答的问题是——**这段工作怎么进主干**。
 
-Guide completion of development work by presenting clear options and handling chosen workflow.
+## 第 1 步：确认真的可以收尾
 
-**Core principle:** Verify tests → Present options → Execute choice → Clean up.
-
-**Announce at start:** "I'm using the finishing-a-development-branch skill to complete this work."
-
-## The Process
-
-### Step 1: Verify Tests
-
-**Before presenting options, verify tests pass:**
+逐项核对，缺一项就不要往下走：
 
 ```bash
-# Run project's test suite
-npm test / cargo test / pytest / go test ./...
+git status --short          # 必须是干净的（只剩预期的未跟踪文件不算干净）
+git log --oneline main..HEAD  # 确认提交内容与数量符合预期
+python -m pytest            # 全绿
+python -m ruff check .      # 无告警
 ```
 
-**If tests fail:**
-```
-Tests failing (<N> failures). Must fix before completing:
+- [ ] 测试全绿，且失败用例没有被 skip 掉
+- [ ] 质量门禁通过（见 `dev-quality`）
+- [ ] 评审意见已处理或已说明不采纳的理由
+- [ ] `git diff main..HEAD` 里没有无关改动、没有调试残留
+- [ ] `AGENTS.md` 要求的文档已同步
 
-[Show failures]
+## 第 2 步：决定提交粒度
 
-Cannot proceed with merge/PR until tests pass.
-```
+| 情况 | 做法 |
+|---|---|
+| 分支内提交是「一轮交付一个 commit」的清晰序列 | 保留，`--no-ff` 合并 |
+| 中间有「修 typo / 补测试 / 再修一次」的噪声提交 | 先问用户是否 squash 成一个，再合并 |
+| 用户明确要求保留每轮痕迹 | 保留，不合并不重排 |
 
-Stop. Don't proceed to Step 2.
+**不要自行 squash**——是否保留过程痕迹属于用户偏好。
 
-**If tests pass:** Continue to Step 2.
+## 第 3 步：选一种收尾方式
 
-### Step 2: Determine Base Branch
+| 选项 | 适用 | 命令 | 结果 |
+|---|---|---|---|
+| **A. 合并到 main** | 单人仓、无评审流程 | `git switch main && git merge --no-ff <branch>` | 主干得到全部提交 |
+| **B. 开 PR** | 需要他人 review 或留公开记录 | `git push -u origin <branch>` 后开 PR | 合并动作在远端完成 |
+| **C. 保留分支** | 还要继续做，或等外部依赖 | 只 `git push -u origin <branch>` | 分支存活，main 不动 |
+| **D. 丢弃** | 方案作废 | `git switch main && git branch -D <branch>` | 工作作废 |
+
+选 A 或 D 前先确认：**没有别人基于这条分支工作**。已推送且可能被他人拉取的分支，不要改写历史。
+
+## 第 4 步：合并后的清理
 
 ```bash
-# Try common base branches
-git merge-base HEAD main 2>/dev/null || git merge-base HEAD master 2>/dev/null
+git switch main
+git pull --ff-only
+git branch -d <branch>                 # 本地已合并分支
+git push origin --delete <branch>      # 远端已合并分支（可选，视团队约定）
 ```
 
-Or ask: "This branch split from main - is that correct?"
+合并后必须做的两件事：
 
-### Step 3: Present Options
+1. `git log --oneline -5` 确认主干包含预期提交；
+2. 若开过 PR，回填 PR 描述里的最终验证结果（避免描述停留在中间态）。
 
-Present exactly these 4 options:
+## 常见错误
 
-```
-Implementation complete. What would you like to do?
+| 错误 | 后果 | 正确做法 |
+|---|---|---|
+| 在 `main` 上直接开发 | 与硬规则冲突，无法回滚 | 先从 `main` 切分支（`AGENTS.md` 规则 1） |
+| 收尾前不跑全量测试 | 把红状态合进主干 | 第 1 步全绿再收尾 |
+| 未经确认就 squash | 丢失用户的交付痕迹 | 问一句再动 |
+| 合并后不删分支 | 分支列表腐烂 | 已合并的本地分支删掉 |
+| 合并后不回填 PR 描述 | 后来人看到的是中间结论 | 合并后更新验证结果 |
+| 用 `--force` 推已合并分支 | 破坏他人本地历史 | 只推新提交 |
 
-1. Merge back to <base-branch> locally
-2. Push and create a Pull Request
-3. Keep the branch as-is (I'll handle it later)
-4. Discard this work
+## 本仓约定
 
-Which option?
-```
-
-**Don't add explanation** - keep options concise.
-
-### Step 4: Execute Choice
-
-#### Option 1: Merge Locally
-
-```bash
-# Switch to base branch
-git checkout <base-branch>
-
-# Pull latest
-git pull
-
-# Merge feature branch
-git merge <feature-branch>
-
-# Verify tests on merged result
-<test command>
-
-# If tests pass
-git branch -d <feature-branch>
-```
-
-Then: Cleanup worktree (Step 5)
-
-#### Option 2: Push and Create PR
-
-```bash
-# Push branch
-git push -u origin <feature-branch>
-
-# Create PR
-gh pr create --title "<title>" --body "$(cat <<'EOF'
-## Summary
-<2-3 bullets of what changed>
-
-## Test Plan
-- [ ] <verification steps>
-EOF
-)"
-```
-
-Then: Cleanup worktree (Step 5)
-
-#### Option 3: Keep As-Is
-
-Report: "Keeping branch <name>. Worktree preserved at <path>."
-
-**Don't cleanup worktree.**
-
-#### Option 4: Discard
-
-**Confirm first:**
-```
-This will permanently delete:
-- Branch <name>
-- All commits: <commit-list>
-- Worktree at <path>
-
-Type 'discard' to confirm.
-```
-
-Wait for exact confirmation.
-
-If confirmed:
-```bash
-git checkout <base-branch>
-git branch -D <feature-branch>
-```
-
-Then: Cleanup worktree (Step 5)
-
-### Step 5: Cleanup Worktree
-
-**For Options 1, 2, 4:**
-
-Check if in worktree:
-```bash
-git worktree list | grep $(git branch --show-current)
-```
-
-If yes:
-```bash
-git worktree remove <worktree-path>
-```
-
-**For Option 3:** Keep worktree.
-
-## Quick Reference
-
-| Option | Merge | Push | Keep Worktree | Cleanup Branch |
-|--------|-------|------|---------------|----------------|
-| 1. Merge locally | ✓ | - | - | ✓ |
-| 2. Create PR | - | ✓ | ✓ | - |
-| 3. Keep as-is | - | - | ✓ | - |
-| 4. Discard | - | - | - | ✓ (force) |
-
-## Common Mistakes
-
-**Skipping test verification**
-- **Problem:** Merge broken code, create failing PR
-- **Fix:** Always verify tests before offering options
-
-**Open-ended questions**
-- **Problem:** "What should I do next?" → ambiguous
-- **Fix:** Present exactly 4 structured options
-
-**Automatic worktree cleanup**
-- **Problem:** Remove worktree when might need it (Option 2, 3)
-- **Fix:** Only cleanup for Options 1 and 4
-
-**No confirmation for discard**
-- **Problem:** Accidentally delete work
-- **Fix:** Require typed "discard" confirmation
-
-## Red Flags
-
-**Never:**
-- Proceed with failing tests
-- Merge without verifying tests on result
-- Delete work without confirmation
-- Force-push without explicit request
-
-**Always:**
-- Verify tests before offering options
-- Present exactly 4 options
-- Get typed confirmation for Option 4
-- Clean up worktree for Options 1 & 4 only
-
-## Integration
-
-**Called by:**
-- **subagent-driven-development** (Step 7) - After all tasks complete
-- **executing-plans** (Step 5) - After all batches complete
-
-**Pairs with:**
-- **using-git-worktrees** - Cleans up worktree created by that skill
+- 分支名 `feat-<desc>` / `fix-<desc>` / `docs-<desc>`，用连字符，不用斜杠。
+- 不使用 git worktree：隔离靠分支，不靠多工作区（1C1G 与单人维护场景没必要）。
+- 合入 `main` 后不留长命分支；需要长期维护的改动另开 `release-*`。

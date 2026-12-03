@@ -72,7 +72,7 @@ rg -n -S "https?://[^/\"']*:[^/@\"']*@" -g '!*.md'
 
 ```bash
 # 已知漏洞（需联网）
-pip-audit -r requirements.txt         # 或 uv pip audit
+pip-audit -r requirements-dev.txt     # 或 uv pip audit
 rg -n -S "import (md5|sha1)|hashlib\.(md5|sha1)|random\.random|DES|RC4" -g '*.py'
 ```
 

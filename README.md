@@ -82,8 +82,8 @@
 
 | 资产 | 作用 | 加载方式 |
 |---|---|---|
-| `AGENTS.md` | 项目地图、12 条成对硬规则、3 张决策表、2 个编号流程 | 每次会话常驻（约 120 行） |
-| `app/AGENTS.md` | FastAPI 实现层约束：分层、超时重试、SQLite、日志、测试 | 进入 `app/` 时自动加载 |
+| `AGENTS.md` | 项目地图、12 条成对硬规则、3 张决策表、2 个编号流程 | 每次会话常驻（约 110 行） |
+| `app/AGENTS.md` | FastAPI 实现层约束：分层、超时重试、SQLite、日志、测试 | 支持目录级指令的 agent 进入 `app/` 时自动加载，其余需手动指定 |
 | `.agents/skills/` | 15 个 skill，遵循 [Agent Skills 规范](https://agentskills.io/specification)：`name` 与目录同名、`description` ≤1024 字符、正文 <500 行 | 按 `description` 触发或显式调用 |
 | `.agents/scripts/secret_scan.py` | 发往远端的正文敏感信息闸门 | 手动 + 交付前必跑 |
 | `.agents/scripts/coverage_gate.py` | 增量行覆盖率门禁（阈值 80%） | `dev-quality` skill 调用 |

@@ -46,50 +46,50 @@ digraph process {
 
     subgraph cluster_per_task {
         label="Per Task";
-        "Dispatch implementer subagent (./implementer-prompt.md)" [shape=box];
-        "Implementer subagent asks questions?" [shape=diamond];
-        "Answer questions, provide context" [shape=box];
-        "Implementer subagent implements, tests, commits, self-reviews" [shape=box];
-        "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [shape=box];
-        "Spec reviewer subagent confirms code matches spec?" [shape=diamond];
-        "Implementer subagent fixes spec gaps" [shape=box];
-        "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [shape=box];
-        "Code quality reviewer subagent approves?" [shape=diamond];
-        "Implementer subagent fixes quality issues" [shape=box];
+        "派发实现子代理（references/implementer-prompt.md）" [shape=box];
+        "实现子代理提出疑问？" [shape=diamond];
+        "回答问题、补齐上下文" [shape=box];
+        "实现子代理实现、测试、提交、自审" [shape=box];
+        "派发规格评审子代理（references/spec-reviewer-prompt.md）" [shape=box];
+        "规格评审确认代码与规格一致？" [shape=diamond];
+        "实现子代理补齐规格缺口" [shape=box];
+        "派发质量评审子代理（references/code-quality-reviewer-prompt.md）" [shape=box];
+        "质量评审通过？" [shape=diamond];
+        "实现子代理修复质量问题" [shape=box];
         "在任务清单里标记该任务完成" [shape=box];
     }
 
     "读计划、提取全部任务原文、记录上下文、建任务清单" [shape=box];
-    "More tasks remain?" [shape=diamond];
-    "Dispatch final code reviewer subagent for entire implementation" [shape=box];
-    "Use finishing-a-development-branch" [shape=box style=filled fillcolor=lightgreen];
+    "还有任务？" [shape=diamond];
+    "对整个实现派发最终代码评审子代理" [shape=box];
+    "收尾：合并或开 PR（finishing-a-development-branch）" [shape=box style=filled fillcolor=lightgreen];
 
-    "读计划、提取全部任务原文、记录上下文、建任务清单" -> "Dispatch implementer subagent (./implementer-prompt.md)";
-    "Dispatch implementer subagent (./implementer-prompt.md)" -> "Implementer subagent asks questions?";
-    "Implementer subagent asks questions?" -> "Answer questions, provide context" [label="yes"];
-    "Answer questions, provide context" -> "Dispatch implementer subagent (./implementer-prompt.md)";
-    "Implementer subagent asks questions?" -> "Implementer subagent implements, tests, commits, self-reviews" [label="no"];
-    "Implementer subagent implements, tests, commits, self-reviews" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)";
-    "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" -> "Spec reviewer subagent confirms code matches spec?";
-    "Spec reviewer subagent confirms code matches spec?" -> "Implementer subagent fixes spec gaps" [label="no"];
-    "Implementer subagent fixes spec gaps" -> "Dispatch spec reviewer subagent (./spec-reviewer-prompt.md)" [label="re-review"];
-    "Spec reviewer subagent confirms code matches spec?" -> "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [label="yes"];
-    "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" -> "Code quality reviewer subagent approves?";
-    "Code quality reviewer subagent approves?" -> "Implementer subagent fixes quality issues" [label="no"];
-    "Implementer subagent fixes quality issues" -> "Dispatch code quality reviewer subagent (./code-quality-reviewer-prompt.md)" [label="re-review"];
-    "Code quality reviewer subagent approves?" -> "在任务清单里标记该任务完成" [label="yes"];
-    "在任务清单里标记该任务完成" -> "More tasks remain?";
-    "More tasks remain?" -> "Dispatch implementer subagent (./implementer-prompt.md)" [label="yes"];
-    "More tasks remain?" -> "Dispatch final code reviewer subagent for entire implementation" [label="no"];
-    "Dispatch final code reviewer subagent for entire implementation" -> "Use finishing-a-development-branch";
+    "读计划、提取全部任务原文、记录上下文、建任务清单" -> "派发实现子代理（references/implementer-prompt.md）";
+    "派发实现子代理（references/implementer-prompt.md）" -> "实现子代理提出疑问？";
+    "实现子代理提出疑问？" -> "回答问题、补齐上下文" [label="yes"];
+    "回答问题、补齐上下文" -> "派发实现子代理（references/implementer-prompt.md）";
+    "实现子代理提出疑问？" -> "实现子代理实现、测试、提交、自审" [label="no"];
+    "实现子代理实现、测试、提交、自审" -> "派发规格评审子代理（references/spec-reviewer-prompt.md）";
+    "派发规格评审子代理（references/spec-reviewer-prompt.md）" -> "规格评审确认代码与规格一致？";
+    "规格评审确认代码与规格一致？" -> "实现子代理补齐规格缺口" [label="no"];
+    "实现子代理补齐规格缺口" -> "派发规格评审子代理（references/spec-reviewer-prompt.md）" [label="re-review"];
+    "规格评审确认代码与规格一致？" -> "派发质量评审子代理（references/code-quality-reviewer-prompt.md）" [label="yes"];
+    "派发质量评审子代理（references/code-quality-reviewer-prompt.md）" -> "质量评审通过？";
+    "质量评审通过？" -> "实现子代理修复质量问题" [label="no"];
+    "实现子代理修复质量问题" -> "派发质量评审子代理（references/code-quality-reviewer-prompt.md）" [label="re-review"];
+    "质量评审通过？" -> "在任务清单里标记该任务完成" [label="yes"];
+    "在任务清单里标记该任务完成" -> "还有任务？";
+    "还有任务？" -> "派发实现子代理（references/implementer-prompt.md）" [label="yes"];
+    "还有任务？" -> "对整个实现派发最终代码评审子代理" [label="no"];
+    "对整个实现派发最终代码评审子代理" -> "收尾：合并或开 PR（finishing-a-development-branch）";
 }
 ```
 
 ## Prompt Templates
 
-- `./implementer-prompt.md` - Dispatch implementer subagent
-- `./spec-reviewer-prompt.md` - Dispatch spec compliance reviewer subagent
-- `./code-quality-reviewer-prompt.md` - Dispatch code quality reviewer subagent
+- `references/implementer-prompt.md` - Dispatch implementer subagent
+- `references/spec-reviewer-prompt.md` - Dispatch spec compliance reviewer subagent
+- `references/code-quality-reviewer-prompt.md` - Dispatch code quality reviewer subagent
 
 ## Example Workflow
 
@@ -233,7 +233,7 @@ Done!
 ## Integration
 
 **Required workflow skills:**
-- **using-git-worktrees** - REQUIRED: Set up isolated workspace before starting
+- 分支隔离 - REQUIRED：从 main 切 eat-<desc> / ix-<desc> 分支后再动手（本仓不使用 git worktree）
 - **writing-plans** - Creates the plan this skill executes
 - **requesting-code-review** - Code review template for reviewer subagents
 - **finishing-a-development-branch** - Complete development after all tasks

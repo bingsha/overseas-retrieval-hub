@@ -96,6 +96,50 @@ def test_no_nested_skill_directories() -> None:
     assert not nested, f"不应存在嵌套 skill（发现 {nested}）; references/ 内不要放 SKILL.md"
 
 
+@pytest.mark.parametrize("skill", skill_dirs(), ids=lambda p: p.name)
+def test_bundle_resource_paths_exist(skill: Path) -> None:
+    """正文里用反引号写出的 references/ scripts/ assets/ 路径必须真实存在。"""
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    _, body = parse_frontmatter(text)
+
+    for token in re.findall(r"`((?:references|scripts|assets)/[^`\s]+)`", body):
+        assert (skill / token).exists(), f"{skill.name}: 资源路径不存在 {token}"
+
+
+def test_cross_skill_references_are_known() -> None:
+    """正文点名的其他 skill 必须在本仓存在，避免指向未收录的 skill。"""
+    known = {p.name for p in skill_dirs()}
+    pattern = re.compile(r"(?:skill\s+)?`([a-z0-9]+(?:-[a-z0-9]+)+)`")
+
+    for skill in skill_dirs():
+        text = (skill / "SKILL.md").read_text(encoding="utf-8")
+        _, body = parse_frontmatter(text)
+        for token in pattern.findall(body):
+            if token.startswith(("references", "scripts", "assets")):
+                continue
+            if token in known:
+                continue
+            # 形如 dev-quality / python-standards 但仓内不存在 → 视为失效引用
+            if "-" in token and token.split("-")[0] in {
+                "dev",
+                "python",
+                "code",
+                "security",
+                "test",
+                "writing",
+                "executing",
+                "finishing",
+                "receiving",
+                "requesting",
+                "dispatching",
+                "subagent",
+                "systematic",
+                "verification",
+                "brainstorming",
+            }:
+                raise AssertionError(f"{skill.name}: 引用了不存在的 skill `{token}`")
+
+
 def test_skill_names_are_unique() -> None:
     names = [p.name for p in skill_dirs()]
     assert len(names) == len(set(names)), f"重名 skill：{names}"
