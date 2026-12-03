@@ -32,22 +32,22 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true&limit=10`：检索 OpenAlex 学术作品，返回 DOI、出版年、作者与开放获取链接；`OPENALEX_MAILTO` 可加入 polite pool。
 
 ```bash
-curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=github&repository=fastapi/fastapi"
 
-curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=github&kind=releases&repository=fastapi/fastapi&limit=5"
 
-curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=github&kind=code&repository=encode/httpx&commit_sha=<40位SHA>&path=README.md"
 
-curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0"
 
-curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0"
 
-curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true"
 ```
 
