@@ -35,3 +35,7 @@ dist/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Agent workspace scratch (never committed)
+/.temp/
+/.local/
