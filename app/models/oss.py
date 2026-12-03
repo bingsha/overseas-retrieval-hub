@@ -1,4 +1,4 @@
-"""Pydantic models for OSS repository retrieval."""
+"""Pydantic models for OSS retrieval across GitHub, OSV and deps.dev."""
 
 from __future__ import annotations
 
@@ -7,10 +7,43 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# deps.dev 使用大写的 system 名；调用方可以传任意大小写。
+DEPS_DEV_SYSTEMS: dict[str, str] = {
+    "pypi": "PYPI",
+    "npm": "NPM",
+    "go": "GO",
+    "maven": "MAVEN",
+    "cargo": "CARGO",
+    "nuget": "NUGET",
+}
 
-class OssSearchQuery(BaseModel):
-    provider: str
+
+class OssGithubQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["github"] = "github"
     repository: str
+
+
+class OssOsvQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["osv"] = "osv"
+    ecosystem: str
+    package: str
+    version: str | None = None
+
+
+class OssDepsDevQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["deps.dev"] = "deps.dev"
+    ecosystem: str
+    package: str
+    version: str
+
+
+OssSearchQuery = OssGithubQuery | OssOsvQuery | OssDepsDevQuery
 
 
 class OssMetadata(BaseModel):
@@ -45,6 +78,76 @@ class OssRepositoryResult(BaseModel):
     metadata: OssMetadata = Field(default_factory=OssMetadata)
 
 
+class OsvVulnerability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    url: str
+    aliases: list[str] = Field(default_factory=list)
+    summary: str | None = None
+    published: datetime | None = None
+    modified: datetime | None = None
+    fixed_versions: list[str] = Field(default_factory=list)
+
+
+class OsvMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    vulnerability_count: int = 0
+
+
+class OsvVulnerabilityResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["osv"] = "osv"
+    source_url: str
+    url: str
+    package: str
+    ecosystem: str
+    version: str | None = None
+    vulnerabilities: list[OsvVulnerability] = Field(default_factory=list)
+    fetched_at: datetime
+    cached: bool = False
+    metadata: OsvMetadata = Field(default_factory=OsvMetadata)
+
+
+class DepsDevDependency(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    version: str
+    relation: str
+    ecosystem: str
+
+
+class DepsDevMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    system: str
+    dependency_count: int = 0
+
+
+class DepsDevPackageResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["deps.dev"] = "deps.dev"
+    source_url: str
+    url: str
+    package: str
+    ecosystem: str
+    version: str
+    published_at: datetime | None = None
+    is_default: bool = False
+    licenses: list[str] = Field(default_factory=list)
+    dependencies: list[DepsDevDependency] = Field(default_factory=list)
+    fetched_at: datetime
+    cached: bool = False
+    metadata: DepsDevMetadata
+
+
+OssResult = OssRepositoryResult | OsvVulnerabilityResult | DepsDevPackageResult
+
+
 class SourceStatus(BaseModel):
     name: str
     status: Literal["ok", "failed"]
@@ -53,7 +156,7 @@ class SourceStatus(BaseModel):
 
 class OssSearchResponse(BaseModel):
     query: OssSearchQuery
-    results: list[OssRepositoryResult]
+    results: list[OssResult]
     sources: list[SourceStatus]
     degraded: bool = False
     partial: bool = False

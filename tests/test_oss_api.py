@@ -175,3 +175,235 @@ def test_oss_search_maps_upstream_server_error(
 
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "upstream_unavailable"
+
+
+OSV_PARAMS = {
+    "provider": "osv",
+    "ecosystem": "PyPI",
+    "package": "requests",
+    "version": "2.0.0",
+}
+OSV_RESPONSE = {
+    "vulns": [
+        {
+            "id": "GHSA-j8r2-6x86-q33q",
+            "summary": "Uncontrolled Resource Consumption in requests",
+            "aliases": ["CVE-2023-32681"],
+            "published": "2023-05-26T00:00:00Z",
+            "modified": "2024-01-01T00:00:00Z",
+            "affected": [
+                {
+                    "package": {"ecosystem": "PyPI", "name": "requests"},
+                    "ranges": [
+                        {
+                            "type": "ECOSYSTEM",
+                            "events": [{"introduced": "0"}, {"fixed": "2.31.0"}],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+}
+
+DEPS_DEV_PARAMS = {
+    "provider": "deps.dev",
+    "ecosystem": "PYPI",
+    "package": "requests",
+    "version": "2.31.0",
+}
+DEPS_DEV_VERSION = {
+    "versionKey": {"system": "PYPI", "name": "requests", "version": "2.31.0"},
+    "publishedAt": "2023-05-22T15:12:17Z",
+    "isDefault": True,
+    "licenses": ["Apache-2.0"],
+}
+DEPS_DEV_DEPENDENCIES = {
+    "nodes": [
+        {
+            "versionKey": {"system": "PYPI", "name": "requests", "version": "2.31.0"},
+            "relation": "SELF",
+        },
+        {
+            "versionKey": {"system": "PYPI", "name": "certifi", "version": "2023.5.7"},
+            "relation": "DIRECT",
+        },
+    ],
+    "edges": [],
+}
+
+
+def test_oss_search_returns_osv_vulnerabilities(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=OSV_RESPONSE),
+    ) as client:
+        response = client.get("/v1/oss/search", params=OSV_PARAMS, headers=AUTH)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["query"] == OSV_PARAMS
+    assert body["sources"] == [{"name": "osv", "status": "ok", "error": None}]
+
+    result = body["results"][0]
+    assert result["source"] == "osv"
+    assert result["package"] == "requests"
+    assert result["ecosystem"] == "PyPI"
+    assert result["version"] == "2.0.0"
+    assert result["url"] == result["source_url"]
+    vulnerability = result["vulnerabilities"][0]
+    assert vulnerability["id"] == "GHSA-j8r2-6x86-q33q"
+    assert vulnerability["fixed_versions"] == ["2.31.0"]
+    assert result["metadata"]["vulnerability_count"] == 1
+
+
+def test_oss_search_returns_empty_osv_vulnerabilities(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(200, json={}),
+    ) as client:
+        response = client.get("/v1/oss/search", params=OSV_PARAMS, headers=AUTH)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["results"][0]["vulnerabilities"] == []
+    assert body["sources"][0]["status"] == "ok"
+
+
+def test_oss_search_osv_requires_package(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=OSV_RESPONSE),
+    ) as client:
+        response = client.get(
+            "/v1/oss/search",
+            params={"provider": "osv", "ecosystem": "PyPI"},
+            headers=AUTH,
+        )
+
+    assert response.status_code == 422
+    assert "package" in response.json()["error"]["message"]
+
+
+def test_oss_search_osv_requires_ecosystem(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=OSV_RESPONSE),
+    ) as client:
+        response = client.get(
+            "/v1/oss/search",
+            params={"provider": "osv", "package": "requests"},
+            headers=AUTH,
+        )
+
+    assert response.status_code == 422
+    assert "ecosystem" in response.json()["error"]["message"]
+
+
+def test_oss_search_maps_osv_rate_limit(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(429, json={"message": "slow down"}),
+    ) as client:
+        response = client.get("/v1/oss/search", params=OSV_PARAMS, headers=AUTH)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "upstream_rate_limited"
+
+
+def test_oss_search_returns_deps_dev_package(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(":dependencies"):
+            return httpx.Response(200, json=DEPS_DEV_DEPENDENCIES)
+        return httpx.Response(200, json=DEPS_DEV_VERSION)
+
+    with make_client(settings, monkeypatch, handler) as client:
+        response = client.get("/v1/oss/search", params=DEPS_DEV_PARAMS, headers=AUTH)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["query"] == DEPS_DEV_PARAMS
+    assert body["sources"] == [{"name": "deps.dev", "status": "ok", "error": None}]
+
+    result = body["results"][0]
+    assert result["source"] == "deps.dev"
+    assert result["package"] == "requests"
+    assert result["version"] == "2.31.0"
+    assert result["licenses"] == ["Apache-2.0"]
+    assert result["dependencies"] == [
+        {
+            "name": "certifi",
+            "version": "2023.5.7",
+            "relation": "DIRECT",
+            "ecosystem": "PYPI",
+        }
+    ]
+    assert result["metadata"]["dependency_count"] == 1
+
+
+def test_oss_search_rejects_unsupported_deps_dev_ecosystem(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("invalid ecosystem must not reach upstream")
+
+    with make_client(settings, monkeypatch, fail) as client:
+        response = client.get(
+            "/v1/oss/search",
+            params={**DEPS_DEV_PARAMS, "ecosystem": "rubygems"},
+            headers=AUTH,
+        )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_oss_search_deps_dev_requires_version(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=DEPS_DEV_VERSION),
+    ) as client:
+        response = client.get(
+            "/v1/oss/search",
+            params={"provider": "deps.dev", "ecosystem": "PYPI", "package": "requests"},
+            headers=AUTH,
+        )
+
+    assert response.status_code == 422
+    assert "version" in response.json()["error"]["message"]
+
+
+def test_oss_search_maps_deps_dev_not_found(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(404, json={"code": 404, "message": "not found"}),
+    ) as client:
+        response = client.get("/v1/oss/search", params=DEPS_DEV_PARAMS, headers=AUTH)
+
+    assert response.status_code == 404
+    body = response.json()
+    assert body["error"]["code"] == "not_found"
+    assert body["error"]["upstream_status"] == 404

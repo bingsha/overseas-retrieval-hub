@@ -2,7 +2,7 @@
 
 面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台已有的 1 核 1 GB 海外 VPS 上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
-> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查和 GitHub 仓库查询；电商与学术检索端点尚未实现。
+> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查，以及 GitHub 仓库、OSV 漏洞与 deps.dev 包查询；电商与学术检索端点尚未实现。
 
 ## 建设原则
 
@@ -25,10 +25,18 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /healthz`：公开探活，返回服务版本与 UTC 时间。
 - `GET /v1/health`：需携带 `Authorization: Bearer <RETRIEVAL_API_TOKEN>`；服务端未配置令牌时返回 503，不会放行任何请求。
 - `GET /v1/oss/search?provider=github&repository=owner/name`：需鉴权，返回 GitHub 仓库元数据；配置 `GITHUB_TOKEN` 可提高配额。
+- `GET /v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0`：查询已知漏洞；`version` 可省略以查询该包的全部漏洞。
+- `GET /v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0`：返回包版本元数据、许可证与直接/间接依赖；生态支持 `PYPI`、`NPM`、`GO`、`MAVEN`、`CARGO`、`NUGET`（大小写不敏感）。
 
 ```bash
 curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=github&repository=fastapi/fastapi"
+
+curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0"
+
+curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0"
 ```
 
 ## 目标架构
@@ -80,7 +88,7 @@ curl -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
 ```text
 .
 ├─ AGENTS.md                 # AI 编码 Agent 的项目指令（地图 + 硬规则）
-├─ app/                      # FastAPI 服务：config、api、models、http_client、main
+├─ app/                      # FastAPI 服务：config、api、models、adapters、services、http_client、main
 ├─ config/                   # 数据源和 watchlist 样例
 ├─ docs/                     # 架构、数据源、成本和路线图
 ├─ evals/                    # 电商、开源、学术评测样例

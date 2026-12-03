@@ -1,12 +1,12 @@
 # 应用目录
 
-FastAPI 服务实现区。当前提供 GitHub 仓库查询，其余垂直数据源尚未接入。
+FastAPI 服务实现区。当前提供 GitHub 仓库、OSV 漏洞与 deps.dev 包查询，其余垂直数据源尚未接入。
 
 ```text
 app/
 ├── api/          # 路由与依赖：health、oss、Bearer 鉴权
-├── services/     # 编排：oss 服务组装响应信封
-├── adapters/     # 上游适配器：github
+├── services/     # 编排：oss 服务按 provider 组装响应信封
+├── adapters/     # 上游适配器：github、osv、deps_dev
 ├── models/       # pydantic 模型：健康检查、错误信封、OSS 结果
 ├── config.py     # 环境变量与 .env 配置
 ├── errors.py     # 稳定错误码与 ApiError
@@ -15,4 +15,4 @@ app/
 └── main.py       # 应用工厂、request_id 中间件、错误映射
 ```
 
-启动与端点说明见 [README.md](../README.md)。后续按 [实施路线](../docs/roadmap.md) 增加 GitHub、OSV、deps.dev 与学术数据源适配器。
+启动与端点说明见 [README.md](../README.md)。后续按 [实施路线](../docs/roadmap.md) 增加学术数据源适配器。
