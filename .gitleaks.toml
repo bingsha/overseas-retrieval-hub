@@ -1,0 +1,13 @@
+# Gitleaks 配置：在默认规则之上，排除固定假值与样例文件。
+# 只放过测试夹具与 .env.example，真实凭证仍会被默认规则拦截。
+title = "overseas-retrieval-hub"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "测试夹具与配置样例里的固定假值"
+paths = [
+  '''tests/.*''',
+  '''\.env\.example$''',
+]

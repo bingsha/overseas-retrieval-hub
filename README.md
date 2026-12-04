@@ -134,6 +134,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ├─ .agents/
 │  ├─ skills/                # 15 个流程与规则资产 skill，按需加载
 │  └─ scripts/               # secret_scan.py、coverage_gate.py
+├─ .github/workflows/        # CI：lint、测试、覆盖率门禁与 gitleaks 扫描
 ├─ pyproject.toml            # ruff / pytest / coverage 配置
 ├─ requirements-dev.txt      # 开发期依赖
 ├─ .env.example              # 环境变量样例，不含真实密钥
@@ -163,6 +164,8 @@ python -m pytest --cov=app --cov-report=xml:coverage.xml
 python .agents/scripts/coverage_gate.py --coverage coverage.xml
 python -m pytest tests/test_skills_format.py     # 校验 skill 是否仍符合规范
 ```
+
+CI 与本地一致：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 上执行 `ruff check`、`ruff format --check`、`pytest` 与增量覆盖率门禁（覆盖率报告作为 artifact 保留 7 天）；`secret-scan` job 用 gitleaks 扫描 git 全历史，`.gitleaks.toml` 仅排除 `tests/` 与 `.env.example` 中的固定假值。
 
 `.agents/skills/` 中的部分流程 skill 改编自 [obra/superpowers](https://github.com/obra/superpowers)（MIT），其余为适配本仓场景重写；`.agents/scripts/secret_scan.py` 沿用同类规则集并补入 GitHub 令牌形态。
 
