@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 from typing import Annotated
 
@@ -26,6 +27,35 @@ router = APIRouter(
     tags=["oss"],
     dependencies=[Depends(require_token), Depends(enforce_rate_limit)],
 )
+
+
+def _normalise_file_path(raw: str) -> str:
+    """Reject dot/empty segments and control characters before building a URL.
+
+    Without this, ``..`` survives ``quote(path, safe="/")`` and httpx folds the
+    dot segments when composing the request, so the gateway could read a
+    different repository than the one echoed back in ``source_url``.
+    """
+    cleaned = raw.lstrip("/")
+    if not cleaned:
+        raise ApiError(
+            400,
+            ErrorCode.INVALID_REQUEST,
+            "path must point to a repository file",
+        )
+    if any(segment in {"", ".", ".."} for segment in cleaned.split("/")):
+        raise ApiError(
+            400,
+            ErrorCode.INVALID_REQUEST,
+            "path must not contain empty or dot segments",
+        )
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in cleaned):
+        raise ApiError(
+            400,
+            ErrorCode.INVALID_REQUEST,
+            "path must not contain control characters",
+        )
+    return posixpath.normpath(cleaned)
 
 
 @router.get("/v1/oss/search", response_model=OssSearchResponse, summary="Search OSS sources")
@@ -122,13 +152,7 @@ async def search_oss(
                     ErrorCode.INVALID_REQUEST,
                     "commit_sha must be a full 40-character hexadecimal commit SHA",
                 )
-            file_path = require_query_param("path", path).lstrip("/")
-            if not file_path:
-                raise ApiError(
-                    400,
-                    ErrorCode.INVALID_REQUEST,
-                    "path must point to a repository file",
-                )
+            file_path = _normalise_file_path(require_query_param("path", path))
             return await service.search_code(repository, commit_sha, file_path)
         return await service.search_repository(repository)
 

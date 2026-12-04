@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -96,10 +97,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        cache_store = None
-        if resolved.cache_enabled:
-            init_db(resolved.sqlite_path)
-            cache_store = CacheStore(resolved.sqlite_path)
+        # 任务契约与缓存共用一个 SQLite 文件，schema 初始化不受缓存开关影响。
+        init_db(resolved.sqlite_path)
+        cache_store = CacheStore(resolved.sqlite_path) if resolved.cache_enabled else None
+        purge_task: asyncio.Task[None] | None = None
+        if cache_store is not None:
+            cache_store.purge_expired()
+            purge_task = asyncio.create_task(_purge_cache_daily(cache_store))
         application.state.cache_store = cache_store
         application.state.caller_limiter = CallerRateLimiter(resolved.rate_limit_per_minute)
         application.state.upstream_limiter = UpstreamLimiter(
@@ -109,6 +113,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            if purge_task is not None:
+                purge_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await purge_task
             await application.state.http_client.aclose()
 
     app = FastAPI(
@@ -125,3 +133,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 app = create_app()
+
+
+async def _purge_cache_daily(cache: CacheStore) -> None:
+    """Drop expired cache rows once a day without touching the request path."""
+    while True:
+        await asyncio.sleep(24 * 60 * 60)
+        await asyncio.to_thread(cache.purge_expired)

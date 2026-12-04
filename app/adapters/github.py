@@ -66,7 +66,20 @@ class GitHubAdapter:
         commit_sha: str,
         path: str,
     ) -> GitHubCodeResult:
-        encoded_path = quote(path, safe="/")
+        segments = path.split("/")
+        if not path or any(segment in {"", ".", ".."} for segment in segments):
+            raise ApiError(
+                400,
+                ErrorCode.INVALID_REQUEST,
+                "GitHub file path must not contain empty or dot segments",
+            )
+        if any(ord(char) < 0x20 or ord(char) == 0x7F for char in path):
+            raise ApiError(
+                400,
+                ErrorCode.INVALID_REQUEST,
+                "GitHub file path must not contain control characters",
+            )
+        encoded_path = "/".join(quote(segment, safe="") for segment in segments)
         url = f"{self._base_url}/repos/{repository}/contents/{encoded_path}?ref={commit_sha}"
         response = await self._get(url)
         self._raise_for_status(response, f"{repository}:{path} at {commit_sha}")
@@ -110,8 +123,25 @@ class GitHubAdapter:
                 f"GitHub resource not found: {subject}",
                 upstream_status=status,
             )
-        if status in {403, 429}:
-            if response.headers.get("x-ratelimit-remaining") == "0":
+        if status == 401:
+            raise ApiError(
+                503,
+                ErrorCode.SERVER_MISCONFIGURED,
+                "GitHub rejected the configured token",
+                upstream_status=status,
+            )
+        if status == 429:
+            raise ApiError(
+                503,
+                ErrorCode.UPSTREAM_RATE_LIMITED,
+                "GitHub API rate limit exceeded",
+                upstream_status=status,
+            )
+        if status == 403:
+            # secondary rate limit 常以 403 + Retry-After 出现，remaining 未必为 0。
+            if response.headers.get("x-ratelimit-remaining") == "0" or response.headers.get(
+                "retry-after"
+            ):
                 raise ApiError(
                     503,
                     ErrorCode.UPSTREAM_RATE_LIMITED,

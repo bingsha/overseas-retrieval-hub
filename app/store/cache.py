@@ -111,6 +111,16 @@ class CacheStore:
         with connect(self._db_path) as conn:
             conn.execute("DELETE FROM cache_entries WHERE cache_key = ?", (cache_key,))
 
+    def purge_expired(self, *, now: datetime | None = None) -> int:
+        """Delete expired rows; permanent entries (``expires_at IS NULL``) survive."""
+        timestamp = now or datetime.now(UTC)
+        with connect(self._db_path) as conn:
+            cursor = conn.execute(
+                "DELETE FROM cache_entries WHERE expires_at IS NOT NULL AND expires_at <= ?",
+                (_format_datetime(timestamp),),
+            )
+            return cursor.rowcount
+
 
 def _format_datetime(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()

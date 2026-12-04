@@ -200,7 +200,7 @@ class OssService:
                 version=version,
             ),
             parse=OssSearchResponse.model_validate_json,
-            fetch=lambda: self._fetch_deps_dev(ecosystem, package, version),
+            fetch=lambda: self._fetch_deps_dev(system, package, version),
             source="deps.dev",
             source_id=f"{system}/{package}@{version}",
             source_url=f"https://deps.dev/{system}/{package}/{version}",
@@ -208,21 +208,22 @@ class OssService:
 
     async def _fetch_deps_dev(
         self,
-        ecosystem: str,
+        system: str,
         package: str,
         version: str,
     ) -> OssSearchResponse:
         await self._throttle("deps.dev")
-        result = await self._deps_dev.get_package_version(ecosystem, package, version)
+        result = await self._deps_dev.get_package_version(system, package, version)
         return OssSearchResponse(
             query=OssDepsDevQuery(
                 provider="deps.dev",
-                ecosystem=ecosystem,
+                ecosystem=system,
                 package=package,
                 version=version,
             ),
             results=[result],
             sources=[SourceStatus(name="deps.dev", status="ok")],
+            partial=result.metadata.dependencies_partial,
         )
 
 

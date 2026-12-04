@@ -92,7 +92,11 @@ async def require_token(
         )
 
     scheme, _, token = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not secrets.compare_digest(token, expected):
+    # 字节比对：非 ASCII 头值在 compare_digest(str, str) 下会抛 TypeError，
+    # 从而把 401 变成 500。
+    if scheme.lower() != "bearer" or not secrets.compare_digest(
+        token.encode("utf-8"), expected.encode("utf-8")
+    ):
         raise ApiError(
             401,
             ErrorCode.UNAUTHORIZED,

@@ -128,7 +128,7 @@ class JobStore:
             cursor = conn.execute(
                 "UPDATE jobs SET status = ?, result = ?, lease_owner = NULL, "
                 "lease_expires_at = NULL, finished_at = ?, updated_at = ? "
-                "WHERE id = ? AND status = ? AND lease_owner = ?",
+                "WHERE id = ? AND status = ? AND lease_owner = ? AND lease_expires_at > ?",
                 (
                     JobStatus.SUCCEEDED.value,
                     json.dumps(result, ensure_ascii=False),
@@ -137,6 +137,7 @@ class JobStore:
                     job_id,
                     JobStatus.LEASED.value,
                     owner,
+                    _format(timestamp),
                 ),
             )
             return cursor.rowcount == 1

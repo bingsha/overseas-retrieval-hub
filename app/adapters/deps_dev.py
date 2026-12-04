@@ -48,8 +48,21 @@ class DepsDevAdapter:
             f"/versions/{quote(version, safe='')}"
         )
         version_payload = self._decode_json(await self._get(version_url))
-        dependencies_payload = self._decode_json(await self._get(f"{version_url}:dependencies"))
-        return self._to_result(version_payload, dependencies_payload)
+        # 依赖图只覆盖部分生态：端点 404/422 时降级为「无依赖数据」而不是让整条查询失败。
+        dependencies_partial = False
+        try:
+            dependencies_payload = self._decode_json(await self._get(f"{version_url}:dependencies"))
+        except ApiError as exc:
+            if exc.upstream_status in {404, 422}:
+                dependencies_payload = {"nodes": []}
+                dependencies_partial = True
+            else:
+                raise
+        return self._to_result(
+            version_payload,
+            dependencies_payload,
+            dependencies_partial=dependencies_partial,
+        )
 
     async def _get(self, url: str) -> httpx.Response:
         try:
@@ -137,6 +150,8 @@ class DepsDevAdapter:
         cls,
         version_payload: dict[str, Any],
         dependencies_payload: dict[str, Any],
+        *,
+        dependencies_partial: bool = False,
     ) -> DepsDevPackageResult:
         version_key = version_payload.get("versionKey")
         if not isinstance(version_key, dict):
@@ -166,7 +181,11 @@ class DepsDevAdapter:
                 licenses=_string_list(version_payload.get("licenses")),
                 dependencies=dependencies,
                 fetched_at=datetime.now(UTC),
-                metadata=DepsDevMetadata(system=system, dependency_count=len(dependencies)),
+                metadata=DepsDevMetadata(
+                    system=system,
+                    dependency_count=len(dependencies),
+                    dependencies_partial=dependencies_partial,
+                ),
             )
         except ValidationError as exc:
             raise ApiError(

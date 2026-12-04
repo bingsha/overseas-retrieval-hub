@@ -203,6 +203,14 @@ def main() -> int:
         )
 
     if measurable == 0:
+        changed_python = [path for path in changed if path.startswith(args.include)]
+        if changed_python:
+            print(
+                "[coverage-gate] 检测到 Python 改动但报告无可测行，"
+                "检查 --include 与覆盖率报告是否匹配",
+                file=sys.stderr,
+            )
+            return 2
         print("[coverage-gate] 本轮没有可测的改动行（N/A）")
         return 0
 

@@ -14,6 +14,11 @@
 | `test_oss_api.py` | `/v1/oss/search` 鉴权、provider/kind/参数校验、GitHub 仓库/Release/代码、OSV、deps.dev 成功响应、空结果 `reason` 与上游错误映射 |
 | `test_openalex_adapter.py` | OpenAlex 适配器查询参数、字段映射、DOI 归一与去重、OA 链接校验、缺字段、429、5xx、超时、非 JSON |
 | `test_scholar_api.py` | `/v1/scholar/search` 鉴权、provider/query/limit 校验、成功响应、空结果 `reason` 与限流映射 |
+| `test_cache_store.py` | SQLite 缓存读写、TTL 过期判定、upsert 覆盖与永久条目 |
+| `test_cache_api.py` | 缓存命中/过期回源/上游失败 stale 回退、缓存禁用、OSS 与学术结果反序列化 |
+| `test_jobs.py` | 任务队列幂等入队、租约领取与过期重租、完成与失败重试 |
+| `test_rate_limit.py` | 令牌桶容量与补充、调用方分桶、429 与 `Retry-After`、上游节流 |
+| `test_review_regressions.py` | 路径穿越、429/401/404 映射、OSV 分页与 range、deps.dev 降级、缓存键与租约回归 |
 | `test_skills_format.py` | `.agents/skills/` 是否符合 Agent Skills 规范：frontmatter 字段与长度、`name` 与目录同名、正文行数、引用可达且不超过一层、无嵌套 skill |
 | `test_coverage_gate.py` | `.agents/scripts/coverage_gate.py` 的 Cobertura 解析、路径归一、改动行计算 |
 

@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # 手动触发时 gitleaks 扫描全历史，用于补齐全量审计。
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,6 +30,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
+          # fork PR 的源分支不在本仓，需按 head 仓库取出。
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           # 覆盖率门禁用 merge-base 计算增量，必须保留完整历史与远端分支。
           fetch-depth: 0
           # SHA-256 仓库的 commit id 为 64 位，checkout 会将其误判为分支名；
@@ -62,7 +66,14 @@ jobs:
             --cov-report=xml:coverage.xml
 
       - name: Incremental coverage gate
-        run: python .agents/scripts/coverage_gate.py --coverage coverage.xml
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ]; then
+            python .agents/scripts/coverage_gate.py \
+              --coverage coverage.xml \
+              --base "${{ github.event.before }}"
+          else
+            python .agents/scripts/coverage_gate.py --coverage coverage.xml
+          fi
 
       - name: Upload coverage report
         if: always()
@@ -84,6 +95,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           fetch-depth: 0
           ref: ${{ github.head_ref || github.ref_name }}
 
@@ -92,3 +104,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml
+          # 只读 token 下不尝试写 PR 评论/摘要。
+          GITLEAKS_ENABLE_COMMENTS: "false"

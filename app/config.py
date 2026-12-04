@@ -39,7 +39,6 @@ class Settings(BaseSettings):
     upstream_rate_limit_per_minute: int = Field(default=60, ge=0)
     searxng_base_url: str | None = None
     http_timeout_seconds: float = Field(default=20.0, gt=0)
-    fetch_max_bytes: int = Field(default=5_000_000, gt=0)
     fetch_concurrency: int = Field(default=2, ge=1, le=8)
     log_level: str = "INFO"
 

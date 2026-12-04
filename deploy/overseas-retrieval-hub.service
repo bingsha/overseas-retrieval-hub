@@ -12,9 +12,9 @@ EnvironmentFile=/home/ubuntu/overseas-retrieval-hub/.env
 ExecStart=/home/ubuntu/overseas-retrieval-hub/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 Restart=on-failure
 RestartSec=3
-# 1/8 OCPU 机器上限制网关自身资源，避免挤占应急代理与同机其他任务。
+# 1/8 OCPU 机器的持续算力约单核 12.5%，限制在 25% 才能真实保护同机服务。
 MemoryMax=300M
-CPUQuota=50%
+CPUQuota=25%
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

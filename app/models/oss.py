@@ -189,6 +189,7 @@ class DepsDevMetadata(BaseModel):
 
     system: str
     dependency_count: int = 0
+    dependencies_partial: bool = False
 
 
 class DepsDevPackageResult(BaseModel):

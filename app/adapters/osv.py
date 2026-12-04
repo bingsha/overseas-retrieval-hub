@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -33,29 +34,44 @@ class OsvAdapter:
             body["version"] = version
 
         url = f"{self._base_url}/v1/query"
-        try:
-            # OSV 查询是 POST；POST 不自动重试，避免重复提交。
-            response = await self._client.post(
-                url,
-                json=body,
-                headers={"Accept": "application/json"},
-            )
-        except httpx.TimeoutException as exc:
-            raise ApiError(
-                504,
-                ErrorCode.UPSTREAM_UNAVAILABLE,
-                "OSV request timed out",
-            ) from exc
-        except httpx.TransportError as exc:
-            raise ApiError(
-                502,
-                ErrorCode.UPSTREAM_UNAVAILABLE,
-                "OSV request failed",
-            ) from exc
+        vulnerabilities: list[Any] = []
+        page_token: str | None = None
+        # OSV 结果可能分页；上限 3 页，避免异常响应导致无限翻页。
+        for _ in range(3):
+            request_body = dict(body)
+            if page_token:
+                request_body["page_token"] = page_token
+            try:
+                # OSV 查询是 POST；POST 不自动重试，避免重复提交。
+                response = await self._client.post(
+                    url,
+                    json=request_body,
+                    headers={"Accept": "application/json"},
+                )
+            except httpx.TimeoutException as exc:
+                raise ApiError(
+                    504,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "OSV request timed out",
+                ) from exc
+            except httpx.TransportError as exc:
+                raise ApiError(
+                    502,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "OSV request failed",
+                ) from exc
 
-        self._raise_for_status(response)
-        payload = self._decode_json(response)
-        return self._to_result(payload, ecosystem, package, version)
+            self._raise_for_status(response)
+            payload = self._decode_json(response)
+            raw_vulns = payload.get("vulns")
+            if isinstance(raw_vulns, list):
+                vulnerabilities.extend(raw_vulns)
+            token = payload.get("next_page_token")
+            if not isinstance(token, str) or not token:
+                break
+            page_token = token
+
+        return self._to_result({"vulns": vulnerabilities}, ecosystem, package, version)
 
     @staticmethod
     def _raise_for_status(response: httpx.Response) -> None:
@@ -78,9 +94,9 @@ class OsvAdapter:
             )
         if status == 404:
             raise ApiError(
-                404,
-                ErrorCode.NOT_FOUND,
-                "OSV query endpoint not found",
+                503,
+                ErrorCode.SERVER_MISCONFIGURED,
+                "OSV query endpoint is misconfigured",
                 upstream_status=status,
             )
         raise ApiError(
@@ -209,9 +225,12 @@ def _fixed_versions(affected: object, ecosystem: str, package: str) -> list[str]
         if not isinstance(ranges, list):
             continue
         for version_range in ranges:
-            events = version_range.get("events") if isinstance(version_range, dict) else None
-            if not isinstance(events, list):
+            if not isinstance(version_range, dict):
                 continue
+            if version_range.get("type") == "GIT":
+                # GIT range 的 fixed 是 commit SHA，不是可比较的版本号。
+                continue
+            events = version_range.get("events")
             for event in events:
                 fixed = event.get("fixed") if isinstance(event, dict) else None
                 if isinstance(fixed, str) and fixed and fixed not in versions:
@@ -227,9 +246,16 @@ def _matches_package(affected_package: object, ecosystem: str, package: str) -> 
     return (
         isinstance(name, str)
         and isinstance(affected_ecosystem, str)
-        and name.casefold() == package.casefold()
+        and _normalise_package_name(ecosystem, name) == _normalise_package_name(ecosystem, package)
         and affected_ecosystem.casefold() == ecosystem.casefold()
     )
+
+
+def _normalise_package_name(ecosystem: str, name: str) -> str:
+    """PyPI 包名按 PEP 503 归一，其余生态只做大小写折叠。"""
+    if ecosystem.strip().casefold() == "pypi":
+        return re.sub(r"[-_.]+", "-", name).casefold()
+    return name.casefold()
 
 
 def _optional_str(value: object) -> str | None:

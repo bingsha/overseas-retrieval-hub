@@ -6,12 +6,24 @@ from pydantic import ValidationError
 from app.config import Settings
 
 
-def test_defaults() -> None:
+def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "RETRIEVAL_API_TOKEN",
+        "API_TOKEN",
+        "LOG_LEVEL",
+        "SQLITE_PATH",
+        "CACHE_ENABLED",
+        "RATE_LIMIT_PER_MINUTE",
+        "UPSTREAM_RATE_LIMIT_PER_MINUTE",
+        "GITHUB_TOKEN",
+        "OPENALEX_MAILTO",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
     settings = Settings(_env_file=None)
 
     assert settings.api_token.get_secret_value() == ""
     assert settings.http_timeout_seconds == 20.0
-    assert settings.fetch_max_bytes == 5_000_000
     assert settings.fetch_concurrency == 2
     assert settings.cache_enabled is True
     assert settings.rate_limit_per_minute == 60
@@ -50,7 +62,7 @@ def test_fetch_concurrency_is_bounded(concurrency: int) -> None:
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("http_timeout_seconds", 0), ("fetch_max_bytes", 0)],
+    [("http_timeout_seconds", 0), ("fetch_concurrency", 0)],
 )
 def test_positive_limits(field: str, value: int) -> None:
     with pytest.raises(ValidationError):

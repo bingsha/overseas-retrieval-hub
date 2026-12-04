@@ -6,6 +6,16 @@ import logging
 from app.logging_config import JsonFormatter, request_id_var, setup_logging
 
 
+def test_setup_logging_sets_root_level() -> None:
+    root = logging.getLogger()
+    original = root.level
+    try:
+        setup_logging("WARNING")
+        assert root.level == logging.WARNING
+    finally:
+        root.setLevel(original)
+
+
 def _record(message: str = "message", level: int = logging.INFO) -> logging.LogRecord:
     return logging.LogRecord("app.test", level, __file__, 1, message, None, None)
 

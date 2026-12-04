@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from typing import TYPE_CHECKING
 
 import httpx
@@ -62,8 +63,9 @@ def make_client(
 
 
 def _expire_cache(db_path: Path) -> None:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         conn.execute("UPDATE cache_entries SET expires_at = ?", ("1999-01-01T00:00:00+00:00",))
+        conn.commit()
 
 
 async def _no_backoff(_attempt: int) -> None:

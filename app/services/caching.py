@@ -74,7 +74,13 @@ async def serve_cached[T: BaseModel](
             parsed = _try_parse(parse, entry.payload)
             if parsed is not None:
                 logger.info("serving stale cache entry", extra={"source": source})
-                return parsed.mark_cached(cached=True, stale=True)
+                stale_response = parsed.mark_cached(cached=True, stale=True)
+                stale_response.degraded = True
+                for source_status in stale_response.sources:
+                    if source_status.name == source:
+                        source_status.status = "failed"
+                        source_status.error = "stale cache served after upstream failure"
+                return stale_response
         raise
 
     if cache is not None:

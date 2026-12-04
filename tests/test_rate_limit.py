@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -72,9 +71,6 @@ def test_caller_limiter_disabled_when_zero() -> None:
 def test_rate_limited_request_returns_429(settings: Settings) -> None:
     limited = settings.model_copy(update={"rate_limit_per_minute": 1})
 
-    def build(_settings: Settings) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(200)))
-
     with TestClient(create_app(limited)) as client:
         first = client.get("/v1/health", headers=AUTH)
         second = client.get("/v1/health", headers=AUTH)
@@ -82,7 +78,8 @@ def test_rate_limited_request_returns_429(settings: Settings) -> None:
     assert first.status_code == 200
     assert second.status_code == 429
     assert second.json()["error"]["code"] == "rate_limited"
-    assert int(second.headers["retry-after"]) >= 1
+    # per_minute=1 时补满一个令牌约需 60 秒。
+    assert 55 <= int(second.headers["retry-after"]) <= 60
 
 
 def test_public_healthz_is_not_rate_limited(settings: Settings) -> None:
