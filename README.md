@@ -106,6 +106,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - [VPS 部署操作手册](docs/deploy-guide.md)
 - [客户端接入与使用指南](docs/client-guide.md)
 - [跨境电商需求采集指南](docs/ecommerce-intake.md)
+- [学术研究需求采集指南](docs/academic-intake.md)
 - [数据源选择和使用约束](docs/data-sources.md)
 - [成本估算与成本控制](docs/costs.md)
 - [实施路线与验收标准](docs/roadmap.md)
