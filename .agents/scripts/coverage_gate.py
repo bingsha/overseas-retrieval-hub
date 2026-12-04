@@ -79,9 +79,24 @@ def changed_lines(repo: Path, base: str, include: str) -> dict[str, set[int]]:
     return {path: lines for path, lines in changed.items() if lines}
 
 
-def load_report(path: Path) -> dict[str, dict[int, int]]:
+def source_prefixes(source: str, repo: Path | None) -> list[str]:
+    """Return candidate prefixes for a Cobertura <source> entry."""
+    normalised = source.strip().replace("\\", "/").rstrip("/")
+    prefixes = [normalised]
+    if repo is not None:
+        try:
+            relative = Path(normalised).resolve().relative_to(repo.resolve())
+        except (OSError, ValueError):
+            pass
+        else:
+            prefixes.append(relative.as_posix())
+    return prefixes
+
+
+def load_report(path: Path, repo: Path | None = None) -> dict[str, dict[int, int]]:
     tree = ET.parse(path)
     root = tree.getroot()
+    sources = [node.text.strip() for node in root.iter("source") if node.text and node.text.strip()]
     coverage: dict[str, dict[int, int]] = {}
     for cls in root.iter("class"):
         filename = cls.get("filename")
@@ -90,6 +105,12 @@ def load_report(path: Path) -> dict[str, dict[int, int]]:
         filename = filename.replace("\\", "/")
         if filename.startswith("./"):
             filename = filename[2:]
+        keys = {normalise(filename)}
+        # Cobertura filenames are relative to <source>; expose repo-relative
+        # keys as well so the gate matches changed paths in either layout.
+        for source in sources:
+            for prefix in source_prefixes(source, repo):
+                keys.add(normalise(f"{prefix}/{filename}"))
         lines = coverage.setdefault(filename, {})
         for line in cls.iter("line"):
             number = line.get("number")
@@ -97,6 +118,8 @@ def load_report(path: Path) -> dict[str, dict[int, int]]:
             if number is None or hits is None:
                 continue
             lines[int(number)] = int(hits)
+        for key in keys:
+            coverage.setdefault(key, {}).update(lines)
     return coverage
 
 
@@ -140,7 +163,7 @@ def main() -> int:
     try:
         base = resolve_base(repo, args.base)
         changed = changed_lines(repo, base, args.include)
-        report = load_report(report_path)
+        report = load_report(report_path, repo)
     except (RuntimeError, ET.ParseError) as exc:
         print(f"[coverage-gate] 无法测量：{exc}", file=sys.stderr)
         return 2
@@ -180,6 +203,16 @@ def main() -> int:
         )
 
     if measurable == 0:
+        changed_python = [
+            path for path in changed if path.startswith(args.include) and path.endswith(".py")
+        ]
+        if changed_python:
+            print(
+                "[coverage-gate] 检测到 Python 改动但报告无可测行，"
+                "检查 --include 与覆盖率报告是否匹配",
+                file=sys.stderr,
+            )
+            return 2
         print("[coverage-gate] 本轮没有可测的改动行（N/A）")
         return 0
 

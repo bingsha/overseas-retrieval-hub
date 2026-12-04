@@ -26,6 +26,7 @@ venv/
 .mypy_cache/
 .ruff_cache/
 .coverage
+coverage.xml
 htmlcov/
 build/
 dist/
@@ -40,3 +41,6 @@ Thumbs.db
 /.temp/
 /.local/
 对话历史.md
+
+# 部署评估报告含主机地址与服务信息，仅保存在本机
+/*部署评估报告*
