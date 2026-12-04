@@ -203,7 +203,9 @@ def main() -> int:
         )
 
     if measurable == 0:
-        changed_python = [path for path in changed if path.startswith(args.include)]
+        changed_python = [
+            path for path in changed if path.startswith(args.include) and path.endswith(".py")
+        ]
         if changed_python:
             print(
                 "[coverage-gate] 检测到 Python 改动但报告无可测行，"

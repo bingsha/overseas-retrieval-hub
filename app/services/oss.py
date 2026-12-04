@@ -180,6 +180,7 @@ class OssService:
             ),
             results=[result],
             sources=[SourceStatus(name="osv", status="ok")],
+            partial=result.metadata.truncated,
         )
 
     async def search_deps_dev(

@@ -64,14 +64,30 @@ class OsvAdapter:
             self._raise_for_status(response)
             payload = self._decode_json(response)
             raw_vulns = payload.get("vulns")
-            if isinstance(raw_vulns, list):
-                vulnerabilities.extend(raw_vulns)
+            if raw_vulns is None:
+                raw_vulns = []
+            if not isinstance(raw_vulns, list):
+                raise ApiError(
+                    502,
+                    ErrorCode.PARSE_FAILED,
+                    "OSV returned an unexpected vulns field",
+                )
+            vulnerabilities.extend(raw_vulns)
             token = payload.get("next_page_token")
             if not isinstance(token, str) or not token:
+                page_token = None
                 break
             page_token = token
 
-        return self._to_result({"vulns": vulnerabilities}, ecosystem, package, version)
+        # 命中 3 页上限且仍有下一页时标记截断，避免把不完整结果伪装成完整列表。
+        truncated = page_token is not None
+        return self._to_result(
+            {"vulns": vulnerabilities},
+            ecosystem,
+            package,
+            version,
+            truncated=truncated,
+        )
 
     @staticmethod
     def _raise_for_status(response: httpx.Response) -> None:
@@ -138,6 +154,8 @@ class OsvAdapter:
         ecosystem: str,
         package: str,
         version: str | None,
+        *,
+        truncated: bool = False,
     ) -> OsvVulnerabilityResult:
         raw_vulns = payload.get("vulns")
         if raw_vulns is None:
@@ -160,7 +178,10 @@ class OsvAdapter:
             version=version,
             vulnerabilities=vulnerabilities,
             fetched_at=datetime.now(UTC),
-            metadata=OsvMetadata(vulnerability_count=len(vulnerabilities)),
+            metadata=OsvMetadata(
+                vulnerability_count=len(vulnerabilities),
+                truncated=truncated,
+            ),
         )
 
     @staticmethod
@@ -231,6 +252,8 @@ def _fixed_versions(affected: object, ecosystem: str, package: str) -> list[str]
                 # GIT range 的 fixed 是 commit SHA，不是可比较的版本号。
                 continue
             events = version_range.get("events")
+            if not isinstance(events, list):
+                continue
             for event in events:
                 fixed = event.get("fixed") if isinstance(event, dict) else None
                 if isinstance(fixed, str) and fixed and fixed not in versions:

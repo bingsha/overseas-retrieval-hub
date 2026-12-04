@@ -472,3 +472,54 @@ def test_coverage_gate_default_threshold() -> None:
     spec.loader.exec_module(module)
 
     assert module.DEFAULT_THRESHOLD == 80.0
+
+
+# --- N1 / N5: OSV 解析守卫与截断标记 ---------------------------------------
+
+
+async def test_osv_non_list_vulns_is_parse_error() -> None:
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"vulns": "oops"}))
+    )
+    adapter = OsvAdapter(client, base_url="https://api.osv.dev")
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.query("PyPI", "requests", "2.31.0")
+
+    assert error.value.status_code == 502
+    assert error.value.code is ErrorCode.PARSE_FAILED
+
+
+async def test_osv_range_without_events_does_not_crash() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"vulns": [_osv_vuln("V1", [{"type": "ECOSYSTEM"}])]},
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OsvAdapter(client, base_url="https://api.osv.dev")
+    async with client:
+        result = await adapter.query("PyPI", "requests", "2.31.0")
+
+    assert result.vulnerabilities[0].fixed_versions == []
+
+
+async def test_osv_marks_truncated_after_page_limit() -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(
+            200,
+            json={"vulns": [_osv_vuln(f"V{len(calls)}", [])], "next_page_token": "more"},
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = OsvAdapter(client, base_url="https://api.osv.dev")
+    async with client:
+        result = await adapter.query("PyPI", "requests", "2.31.0")
+
+    assert len(calls) == 3
+    assert result.metadata.truncated is True
+    assert len(result.vulnerabilities) == 3

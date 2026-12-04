@@ -157,6 +157,7 @@ class OsvMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     vulnerability_count: int = 0
+    truncated: bool = False
 
 
 class OsvVulnerabilityResult(BaseModel):

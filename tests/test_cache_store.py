@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -100,11 +102,26 @@ def test_set_upserts_existing_key(store: CacheStore) -> None:
     assert entry.expires_at == later + timedelta(seconds=60)
 
 
-def test_init_db_is_idempotent(tmp_path: Path) -> None:
+def test_init_db_is_idempotent_and_preserves_rows(tmp_path: Path) -> None:
     db_path = tmp_path / "cache.db"
 
     init_db(db_path)
+    store = CacheStore(db_path)
+    store.set(
+        "key-1",
+        source="github",
+        source_id="repo:a/b",
+        source_url="https://github.com/a/b",
+        payload="{}",
+        ttl_seconds=60,
+        now=NOW,
+    )
     init_db(db_path)
 
-    store = CacheStore(db_path)
-    assert store.get("anything") is None
+    entry = store.get("key-1")
+    assert entry is not None
+    assert entry.payload == "{}"
+    # schema 版本已落盘，重复启动不会重建表。
+    with closing(sqlite3.connect(db_path)) as conn:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    assert version == 1

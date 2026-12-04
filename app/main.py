@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 access_logger = logging.getLogger("app.access")
+logger = logging.getLogger("app.lifespan")
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -102,7 +104,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cache_store = CacheStore(resolved.sqlite_path) if resolved.cache_enabled else None
         purge_task: asyncio.Task[None] | None = None
         if cache_store is not None:
-            cache_store.purge_expired()
+            try:
+                cache_store.purge_expired()
+            except sqlite3.Error:
+                # 清理失败不应阻塞启动，缓存读写仍会各自记录错误。
+                logger.warning("initial cache purge failed", exc_info=True)
             purge_task = asyncio.create_task(_purge_cache_daily(cache_store))
         application.state.cache_store = cache_store
         application.state.caller_limiter = CallerRateLimiter(resolved.rate_limit_per_minute)
@@ -139,4 +145,8 @@ async def _purge_cache_daily(cache: CacheStore) -> None:
     """Drop expired cache rows once a day without touching the request path."""
     while True:
         await asyncio.sleep(24 * 60 * 60)
-        await asyncio.to_thread(cache.purge_expired)
+        try:
+            await asyncio.to_thread(cache.purge_expired)
+        except sqlite3.Error:
+            # 单次失败不能让清理任务永久退出。
+            logger.warning("daily cache purge failed", exc_info=True)

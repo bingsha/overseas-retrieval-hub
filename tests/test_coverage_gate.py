@@ -233,3 +233,15 @@ def test_missing_report_exits_two(sample_repo: Path) -> None:
 
     assert result.returncode == 2
     assert "无法测量" in result.stderr
+
+
+def test_doc_only_change_is_not_a_gate_failure(sample_repo: Path) -> None:
+    app = sample_repo / "app"
+    app.mkdir()
+    (app / "README.md").write_text("# docs\n", encoding="utf-8")
+    report = write_report(sample_repo / "coverage.xml", {})
+
+    result = run_gate(sample_repo, report)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "N/A" in result.stdout

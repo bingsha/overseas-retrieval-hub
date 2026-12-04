@@ -8,7 +8,6 @@
 - 实测：网关常驻约 54 MiB，SearXNG 空载 76 MiB、搜索峰值 85 MiB，内存余量约 520 MiB，磁盘 38 GB 可用；内存不是瓶颈，**突发型 CPU 是**。
 - 网络位置是最有价值的资产：到 GitHub 约 0.11 s、arXiv 0.25 s、OpenAlex 0.74 s。
 - 443 端口平时空闲（应急代理默认停用），可让 Caddy 正常终止 TLS；应急代理启用期间与网关互斥。
-
 ## 2. 方案 A：单海外 VPS（当前采纳）
 
 ```text
@@ -20,7 +19,7 @@
 
 - 部署样例见 `deploy/Caddyfile.example` 与 `deploy/overseas-retrieval-hub.service`。
 - 域名：不为海外机器单独申请域名，使用现有域名的 `api.` 子域指向海外 IP；DNS 建议托管在 Cloudflare 并保持灰云直连以保延迟。
-- 应急代理需要 443 时：`systemctl stop caddy && systemctl start xray`，结束后反向；SSH 始终可用于远程切换。
+- 应急代理需要 443 时先停 Caddy，代理结束后再恢复；具体单元名与切换脚本由运维单独保管，不入库。
 - 可覆盖路线图阶段 1～3（垂直检索、SearXNG 与受限正文提取、FTS5 小规模 watchlist）；阶段 4 向量检索因内存余量不足不做。
 - 优点：单机运维最简、上游延迟最优、零新增组件。缺点：重 CPU 任务天花板低（正文提取与索引需锁并发 1 并错峰）。
 
