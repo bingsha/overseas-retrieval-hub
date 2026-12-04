@@ -1,9 +1,25 @@
 # Copy to /etc/caddy/Caddyfile and replace api.example.com with the subdomain
 # that resolves to this host. Caddy obtains and renews the certificate via ACME.
-# Port 443 must be open in both the cloud security list and ufw.
-# Create the log directory first: install -d -o caddy -g caddy /var/log/caddy
+# Only port 443 needs to be open (cloud security list and ufw). The global
+# auto_https option disables the port-80 redirect, and the site tls block
+# disables the HTTP-01 challenge, so ACME uses TLS-ALPN-01 on 443 only.
+# Create the log directory before starting Caddy, and repeat the chown after
+# `caddy validate`: validate runs as root and creates the log file as root:root.
+#   install -d -o caddy -g caddy /var/log/caddy
+#   caddy validate --config /etc/caddy/Caddyfile
+#   chown -R caddy:caddy /var/log/caddy
 # When the emergency proxy needs 443, stop Caddy first: systemctl stop caddy.
+{
+	auto_https disable_redirects
+}
+
 api.example.com {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8000
 

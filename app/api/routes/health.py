@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.api.deps import enforce_rate_limit, require_token
-from app.models.health import HealthResponse
+from app.models.health import HealthResponse, ReadinessChecks, ReadinessResponse
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 router = APIRouter(tags=["health"])
 
@@ -21,6 +27,38 @@ def _health() -> HealthResponse:
 async def healthz() -> HealthResponse:
     """Public probe for containers and load balancers."""
     return _health()
+
+
+@router.get("/readyz", response_model=ReadinessResponse, summary="Readiness probe")
+async def readyz(request: Request) -> ReadinessResponse | JSONResponse:
+    """Public probe that also checks the SQLite file is readable."""
+    settings = request.app.state.settings
+    database_ok = _database_readable(settings.sqlite_path)
+    readiness = ReadinessResponse(
+        status="ok" if database_ok else "error",
+        version=__version__,
+        time=datetime.now(UTC),
+        checks=ReadinessChecks(
+            database="ok" if database_ok else "error",
+            cache="enabled" if settings.cache_enabled else "disabled",
+        ),
+    )
+    if database_ok:
+        return readiness
+    return JSONResponse(status_code=503, content=readiness.model_dump(mode="json"))
+
+
+def _database_readable(db_path: Path) -> bool:
+    """Open the SQLite file read-only so a missing or locked DB fails readiness."""
+    try:
+        connection = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0)
+        try:
+            connection.execute("SELECT 1").fetchone()
+        finally:
+            connection.close()
+    except (OSError, sqlite3.Error, ValueError):
+        return False
+    return True
 
 
 @router.get(

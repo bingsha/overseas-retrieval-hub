@@ -6,7 +6,7 @@ import base64
 import binascii
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import SplitResult, quote, urljoin, urlsplit
 
 import httpx
 from pydantic import ValidationError
@@ -25,6 +25,7 @@ GITHUB_HEADERS = {
     "X-GitHub-Api-Version": "2022-11-28",
 }
 REQUIRED_FIELDS = ("full_name", "html_url", "default_branch")
+REDIRECT_STATUS = frozenset({301, 302})
 
 
 class GitHubAdapter:
@@ -93,6 +94,12 @@ class GitHubAdapter:
         return self._to_file(self._as_dict(payload), repository, commit_sha, path, response.headers)
 
     async def _get(self, url: str) -> httpx.Response:
+        response = await self._request(url)
+        if response.status_code in REDIRECT_STATUS:
+            response = await self._follow_redirect(response)
+        return response
+
+    async def _request(self, url: str) -> httpx.Response:
         headers = dict(GITHUB_HEADERS)
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
@@ -111,11 +118,43 @@ class GitHubAdapter:
                 "GitHub request failed",
             ) from exc
 
+    async def _follow_redirect(self, response: httpx.Response) -> httpx.Response:
+        """Follow one same-origin redirect; GitHub 301 means the repo was renamed."""
+        try:
+            location = response.headers.get("location")
+            if not location:
+                raise ApiError(
+                    502,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    f"GitHub API returned HTTP {response.status_code} without a Location header",
+                    upstream_status=response.status_code,
+                )
+            target = urljoin(str(response.request.url), location)
+            if not _same_origin(self._base_url, target):
+                raise ApiError(
+                    502,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "GitHub API redirected to an untrusted host",
+                    upstream_status=response.status_code,
+                )
+        finally:
+            await response.aclose()
+        return await self._request(target)
+
     @staticmethod
     def _raise_for_status(response: httpx.Response, subject: str) -> None:
         status = response.status_code
         if status == 200:
             return
+        if status in REDIRECT_STATUS:
+            location = response.headers.get("location")
+            detail = f" to {location}" if location else ""
+            raise ApiError(
+                502,
+                ErrorCode.UPSTREAM_UNAVAILABLE,
+                f"GitHub API returned an unexpected redirect{detail}",
+                upstream_status=status,
+            )
         if status == 404:
             raise ApiError(
                 404,
@@ -360,6 +399,23 @@ class GitHubAdapter:
                 ErrorCode.PARSE_FAILED,
                 "GitHub file response failed schema validation",
             ) from exc
+
+
+def _same_origin(base_url: str, target_url: str) -> bool:
+    try:
+        base = urlsplit(base_url)
+        target = urlsplit(target_url)
+        return (
+            target.scheme == base.scheme
+            and target.hostname == base.hostname
+            and _port(target) == _port(base)
+        )
+    except ValueError:
+        return False
+
+
+def _port(url: SplitResult) -> int | None:
+    return url.port or (443 if url.scheme == "https" else 80)
 
 
 def _metadata(headers: httpx.Headers) -> OssMetadata:

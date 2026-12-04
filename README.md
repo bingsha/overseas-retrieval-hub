@@ -23,6 +23,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 - `GET /healthz`：公开探活，返回服务版本与 UTC 时间。
+- `GET /readyz`：公开就绪探针；额外检查 SQLite 可读，失败返回 503，部署与监控以它为准。
 - `GET /v1/health`：需携带 `Authorization: Bearer <RETRIEVAL_API_TOKEN>`；服务端未配置令牌时返回 503，不会放行任何请求。
 - `GET /v1/oss/search?provider=github&repository=owner/name`：需鉴权，返回 GitHub 仓库元数据；配置 `GITHUB_TOKEN` 可提高配额。
 - `GET /v1/oss/search?provider=github&kind=releases&repository=owner/name&limit=10`：返回最近 Release（`limit` 取值 1–30）；没有 Release 时返回空列表和 `reason`。
@@ -102,6 +103,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 - [架构与资源约束](docs/architecture.md)
 - [部署形态与演进路线](docs/deployment.md)
+- [VPS 部署操作手册](docs/deploy-guide.md)
+- [客户端接入与使用指南](docs/client-guide.md)
+- [跨境电商需求采集指南](docs/ecommerce-intake.md)
 - [数据源选择和使用约束](docs/data-sources.md)
 - [成本估算与成本控制](docs/costs.md)
 - [实施路线与验收标准](docs/roadmap.md)

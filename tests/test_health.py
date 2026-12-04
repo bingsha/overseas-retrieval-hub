@@ -86,6 +86,44 @@ def test_missing_server_token_fails_closed(tmp_path: Path) -> None:
     assert response.json()["error"]["code"] == "server_misconfigured"
 
 
+def test_readyz_reports_ok_with_readable_database(client: TestClient) -> None:
+    response = client.get("/readyz")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["checks"] == {"database": "ok", "cache": "enabled"}
+    assert body["version"]
+    datetime.fromisoformat(body["time"].replace("Z", "+00:00"))
+
+
+def test_readyz_fails_when_database_is_missing(settings: Settings) -> None:
+    with make_client(settings) as test_client:
+        settings.sqlite_path.unlink()
+        response = test_client.get("/readyz")
+        assert response.status_code == 503
+        body = response.json()
+        assert body["status"] == "error"
+        assert body["checks"]["database"] == "error"
+        assert test_client.get("/healthz").status_code == 200
+
+
+def test_readyz_reports_disabled_cache(tmp_path: Path) -> None:
+    disabled = Settings(
+        _env_file=None,
+        api_token="test-token",
+        log_level="ERROR",
+        sqlite_path=tmp_path / "retrieval.db",
+        cache_enabled=False,
+    )
+
+    with make_client(disabled) as test_client:
+        response = test_client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json()["checks"]["cache"] == "disabled"
+
+
 def test_shared_http_client_lives_for_app_lifespan(settings: Settings) -> None:
     test_client = make_client(settings)
 
