@@ -30,9 +30,9 @@ jobs:
         with:
           # 覆盖率门禁用 merge-base 计算增量，必须保留完整历史与远端分支。
           fetch-depth: 0
-          # PR 事件默认 checkout refs/pull/N/merge；该引用在部分仓库设置下不存在，
-          # 显式取 PR head，push 与 PR 事件都能解析。
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # SHA-256 仓库的 commit id 为 64 位，checkout 会将其误判为分支名；
+          # 用分支引用代替，PR 取 head_ref，push 取 ref_name。
+          ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -85,7 +85,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Gitleaks
         uses: gitleaks/gitleaks-action@v2
