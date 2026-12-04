@@ -21,6 +21,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      # 仓库使用 SHA-256 对象格式，checkout 的 git init 需要跟随远端格式。
+      - name: Configure SHA-256 object format
+        run: git config --global init.defaultObjectFormat sha256
+
       - name: Checkout
         uses: actions/checkout@v5
         with:
@@ -74,6 +78,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Configure SHA-256 object format
+        run: git config --global init.defaultObjectFormat sha256
+
       - name: Checkout
         uses: actions/checkout@v5
         with:
