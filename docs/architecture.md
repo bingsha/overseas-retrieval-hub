@@ -50,7 +50,9 @@ SearXNG 仅监听内网或本机，不直接暴露公网。Embedding、LLM、重
 | `/v1/fetch` | 抓取并清洗白名单或经鉴权请求的网页 | 正文、元数据、canonical URL、获取时间 |
 | `/v1/rag/query` | 查询已归档的白名单内容 | 相关 chunk、来源、位置及版本 |
 
-这些接口尚未实现。实现时应先写请求/响应 schema 和错误约定，再逐个接入数据源。
+上表中 `/v1/oss/search` 已实现 GitHub 仓库查询（`provider=github&repository=owner/name`）、Release 列表（`kind=releases`）、按 commit SHA 的代码文件读取（`kind=code`）、OSV 漏洞查询（`provider=osv&ecosystem=...&package=...&version=...`）与 deps.dev 包查询（`provider=deps.dev&ecosystem=...&package=...&version=...`）；`/v1/scholar/search` 已实现 OpenAlex 检索（`provider=openalex&query=...`）。其余垂直检索接口尚未实现。实现时应先写请求/响应 schema 和错误约定，再逐个接入数据源。当前已提供基础骨架：`GET /healthz`（公开探活）与 `GET /v1/health`（需 Bearer 鉴权）；错误统一返回 `{"error": {"code", "message", "request_id", "upstream_status"}}`，不直接透传上游错误。
+
+OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached` 与 `metadata`；仓库结果另有 `full_name`、`default_branch` 等字段，Release 结果给出 `tag_name`、`published_at` 与正文，代码结果给出 `repository`、`commit_sha`、`path`、UTF-8 `content` 与永久链接，OSV 结果给出 `vulnerabilities`（含 `id`、`url`、`aliases` 与按查询包过滤的 `fixed_versions`），deps.dev 结果给出 `published_at`、`is_default`、`licenses` 与 `dependencies`。学术结果给出 OpenAlex `id`、`doi`（归一为小写裸 DOI）、`publication_year`、`authors`、`open_access_url` 与 `is_open_access`，并按 DOI 去重；只有标记为开放获取且为 http(s) 的链接才会写入 `open_access_url`。信封同时给出 `sources`、`degraded`、`partial` 与空结果时的 `reason`，便于后续多源降级。
 
 ### 统一返回字段
 
@@ -118,6 +120,16 @@ SearXNG 仅监听内网或本机，不直接暴露公网。Embedding、LLM、重
 - 带 commit SHA 的代码快照、带版本的论文：可长期保存。
 
 所有缓存策略还需服从上游服务条款。响应必须标明缓存状态和数据时间，调用方需要新数据时可以显式请求刷新，但仍受速率限制。
+
+### 6.1 已实现的缓存与限流
+
+`app/store/` 提供 SQLite TTL 缓存与任务队列表，缓存按数据源分级：GitHub 仓库 10 分钟、Release 5 分钟、按 commit SHA 的代码快照长期保存（内容不可变）、OSV 与 deps.dev 1 小时、OpenAlex 24 小时。命中时结果标 `cached: true` 并保留原始 `fetched_at`；条目过期后若上游返回 429/5xx/超时，返回旧值并同时标 `cached: true` 与 `stale: true`；404、参数错误与解析失败不回退旧值，避免把已删除资源伪装成可用数据。
+
+调用方限流按 token 指纹分桶，默认 60 次/分钟（`RATE_LIMIT_PER_MINUTE`，0 关闭），超限返回 429 与 `Retry-After`。上游限流按 provider 分桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`，默认 60），桶空时短暂等待而非直接失败，避免冷缓存批量刷新被误判为故障。两项限流均为进程内状态，与单 worker 部署一致。
+
+### 6.2 任务队列契约（为外部计算面预留）
+
+`app/models/tasks.py` 与 `jobs` 表定义网关与未来国内计算面 worker 之间的契约：任务类型（`extract_text`、`parse_pdf`、`embedding`、`index_document`）、幂等键（缺省由任务类型与 payload 哈希生成）、租约（`lease_owner`、`lease_expires_at`）、重试（`attempts` 对 `max_attempts`，默认 3 次）与结果字段。worker 采用拉取模式，网关只负责入队与状态查询，worker 无需公网入站端口或独立域名。
 
 ## 7. 安全要求
 

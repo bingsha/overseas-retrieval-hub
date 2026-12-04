@@ -2,7 +2,7 @@
 
 面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台已有的 小型 海外 VPS 上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
-> 当前状态：设计阶段。仓库目前包含架构、数据源、预算、配置和评测样例，尚未实现可调用的 API 服务。
+> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询和 OpenAlex 学术检索；电商与其余学术数据源尚未实现。
 
 ## 建设原则
 
@@ -12,6 +12,68 @@
 - LLM、Embedding、复杂 PDF 解析和 JS 渲染默认放在 VPS 外。
 - 所有结果保留来源 URL、获取时间和必要的版本信息，不把缓存数据描述为实时数据。
 - 不抓取需要绕过验证码、付费墙或访问控制才能获得的数据。
+
+## 本地运行
+
+```bash
+python -m pip install -e .
+copy .env.example .env   # macOS/Linux 用 cp .env.example .env
+# 在 .env 中设置 RETRIEVAL_API_TOKEN
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+- `GET /healthz`：公开探活，返回服务版本与 UTC 时间。
+- `GET /v1/health`：需携带 `Authorization: Bearer <RETRIEVAL_API_TOKEN>`；服务端未配置令牌时返回 503，不会放行任何请求。
+- `GET /v1/oss/search?provider=github&repository=owner/name`：需鉴权，返回 GitHub 仓库元数据；配置 `GITHUB_TOKEN` 可提高配额。
+- `GET /v1/oss/search?provider=github&kind=releases&repository=owner/name&limit=10`：返回最近 Release（`limit` 取值 1–30）；没有 Release 时返回空列表和 `reason`。
+- `GET /v1/oss/search?provider=github&kind=code&repository=owner/name&commit_sha=<40位SHA>&path=README.md`：按完整 commit SHA 读取文件，返回 UTF-8 内容与含该 SHA 的永久链接。
+- `GET /v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0`：查询已知漏洞；`version` 可省略以查询该包的全部漏洞。
+- `GET /v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0`：返回包版本元数据、许可证与直接/间接依赖；生态支持 `PYPI`、`NPM`、`GO`、`MAVEN`、`CARGO`、`NUGET`（大小写不敏感）。
+- `GET /v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true&limit=10`：检索 OpenAlex 学术作品，返回 DOI、出版年、作者与开放获取链接；`OPENALEX_MAILTO` 可加入 polite pool。
+
+```bash
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/oss/search?provider=github&repository=fastapi/fastapi"
+
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/oss/search?provider=github&kind=releases&repository=fastapi/fastapi&limit=5"
+
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/oss/search?provider=github&kind=code&repository=encode/httpx&commit_sha=<40位SHA>&path=README.md"
+
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0"
+
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0"
+
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true"
+```
+
+### 缓存、限流与任务契约
+
+- 所有检索结果经 SQLite 缓存，按数据源分级 TTL：仓库 10 分钟、Release 5 分钟、commit 代码快照长期、OSV/deps.dev 1 小时、OpenAlex 24 小时。
+- 命中缓存时结果带 `cached: true`，`fetched_at` 保持原始抓取时间；条目过期且上游 429/5xx/超时时返回旧值，并同时标 `cached: true` 与 `stale: true`。404 与解析错误不会用旧值掩盖。
+- 除 `/healthz` 外的端点默认限流 60 次/分钟（`RATE_LIMIT_PER_MINUTE`），超限返回 429 与 `Retry-After`；上游调用另有按 provider 的令牌桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`）。
+- `CACHE_ENABLED=false` 可关闭缓存，`0` 可关闭对应限流。
+- 同一个 SQLite 文件还保存 `jobs` 任务表，作为未来国内计算面 worker 的契约：幂等键、租约、重试次数与结果字段均已定义（见 [architecture.md](docs/architecture.md) 6.2 节）；worker 以拉取方式工作，不需要公网入站端口或独立域名。
+
+## VPS 试运行
+
+当前实现可在目标 小型 VPS 上做小范围试运行，但不建议直接作为公网生产服务暴露。
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+python -m pip install -e .
+cp .env.example .env   # 设置强随机 RETRIEVAL_API_TOKEN，建议同时配置 GITHUB_TOKEN 与 OPENALEX_MAILTO
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+- 只监听 `127.0.0.1`，前面用 Caddy/Nginx 终止 TLS 并反向代理，不要直接暴露 8000 端口。`deploy/` 提供 Caddyfile 与 systemd 样例，替换域名后即可使用。
+- 用 systemd 托管并自动重启，配置日志轮转与 1–2 GB swap；样例已含 `MemoryMax=300M` 与 `CPUQuota`。
+- 除 `/healthz` 外的端点都需要 Bearer Token，token 必须是强随机值；泄漏后可直接消耗上游配额。
+- 已内置 SQLite 缓存与调用方限流：缓存默认开启，调用方默认 60 次/分钟，超限返回 429 与 `Retry-After`。`/v1/fetch` 等阶段 2 端点尚未实现。
 
 ## 目标架构
 
@@ -39,6 +101,7 @@
 ## 文档导航
 
 - [架构与资源约束](docs/architecture.md)
+- [部署形态与演进路线](docs/deployment.md)
 - [数据源选择和使用约束](docs/data-sources.md)
 - [成本估算与成本控制](docs/costs.md)
 - [实施路线与验收标准](docs/roadmap.md)
@@ -62,14 +125,16 @@
 ```text
 .
 ├─ AGENTS.md                 # AI 编码 Agent 的项目指令（地图 + 硬规则）
-├─ app/                      # 预留给后续 FastAPI 实现；app/AGENTS.md 放实现层约束
+├─ app/                      # FastAPI 服务：config、api、models、adapters、services、store、http_client、main
 ├─ config/                   # 数据源和 watchlist 样例
+├─ deploy/                   # Caddyfile 与 systemd 部署样例
 ├─ docs/                     # 架构、数据源、成本和路线图
 ├─ evals/                    # 电商、开源、学术评测样例
-├─ tests/                    # 可运行测试（skill 规范校验、覆盖率门禁的单测）
+├─ tests/                    # 应用测试与 skill 规范、覆盖率门禁单测
 ├─ .agents/
 │  ├─ skills/                # 15 个流程与规则资产 skill，按需加载
 │  └─ scripts/               # secret_scan.py、coverage_gate.py
+├─ .github/workflows/        # CI：lint、测试、覆盖率门禁与 gitleaks 扫描
 ├─ pyproject.toml            # ruff / pytest / coverage 配置
 ├─ requirements-dev.txt      # 开发期依赖
 ├─ .env.example              # 环境变量样例，不含真实密钥
@@ -99,6 +164,8 @@ python -m pytest --cov=app --cov-report=xml:coverage.xml
 python .agents/scripts/coverage_gate.py --coverage coverage.xml
 python -m pytest tests/test_skills_format.py     # 校验 skill 是否仍符合规范
 ```
+
+CI 与本地一致：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 上执行 `ruff check`、`ruff format --check`、`pytest` 与增量覆盖率门禁（覆盖率报告作为 artifact 保留 7 天）；`secret-scan` job 用 gitleaks 扫描本次 PR 提交与推送区间，手动触发（`workflow_dispatch`）时扫描全历史。`.gitleaks.toml` 仅豁免测试夹具中的固定假值 `test-token` 与 `testtoken123`，不再按路径整文件放行。
 
 `.agents/skills/` 中的部分流程 skill 改编自 [obra/superpowers](https://github.com/obra/superpowers)（MIT），其余为适配本仓场景重写；`.agents/scripts/secret_scan.py` 沿用同类规则集并补入 GitHub 令牌形态。
 

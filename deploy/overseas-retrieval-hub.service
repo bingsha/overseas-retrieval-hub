@@ -1,0 +1,23 @@
+[Unit]
+Description=Overseas Retrieval Hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+# Adjust both paths to the deployment directory and virtualenv.
+WorkingDirectory=/home/ubuntu/overseas-retrieval-hub
+EnvironmentFile=/home/ubuntu/overseas-retrieval-hub/.env
+ExecStart=/home/ubuntu/overseas-retrieval-hub/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=3
+# 受限算力 机器的持续算力约单核 12.5%，限制在 25% 才能真实保护同机服务。
+MemoryMax=300M
+CPUQuota=25%
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

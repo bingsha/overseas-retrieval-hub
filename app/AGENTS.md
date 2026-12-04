@@ -19,7 +19,7 @@ app/
 
 - 全进程复用一个 `httpx.AsyncClient`，在 lifespan 里创建与关闭；禁止每请求新建。
 - 超时从 `HTTP_TIMEOUT_SECONDS` 读，连接超时 ≤ 总超时；重试最多 2 次、带退避、只对幂等的 429/5xx/超时重试。
-- 抓取字节数上限读 `FETCH_MAX_BYTES`，超过即截断并标记，不整包读入内存。
+- 抓取字节数上限当前尚未实现（阶段 2 随 `/v1/fetch` 落地）；实现时读 `FETCH_MAX_BYTES`，超过即截断并标记，不整包读入内存。
 - 并发受 `FETCH_CONCURRENCY` 约束（小型 VPS 上默认 2，不要擅自调高）。
 
 ## 数据
