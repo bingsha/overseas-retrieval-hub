@@ -17,11 +17,12 @@ concurrency:
 jobs:
   quality:
     name: Lint, tests and coverage
-    runs-on: ubuntu-latest
+    # 仓库使用 SHA-256 对象格式，需要新版 git 的 runner。
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # 覆盖率门禁用 merge-base 计算增量，必须保留完整历史与远端分支。
           fetch-depth: 0
@@ -70,11 +71,11 @@ jobs:
 
   secret-scan:
     name: Secret scan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
