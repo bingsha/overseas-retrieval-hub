@@ -1,6 +1,6 @@
 # 实施路线与验收标准
 
-每个阶段先形成可运行、可评测的最小闭环，再增加数据源或检索复杂度。阶段 0 已完成。阶段 1 进行中：已实现 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查，以及 GitHub 仓库查询、Release 列表、按 commit SHA 的代码检索、OSV 漏洞查询、deps.dev 包查询和 OpenAlex 学术检索；电商、其余学术源与 SQLite 缓存尚未开始。
+每个阶段先形成可运行、可评测的最小闭环，再增加数据源或检索复杂度。阶段 0 已完成。阶段 1 进行中：已实现 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库查询、Release 列表、按 commit SHA 的代码检索、OSV 漏洞查询、deps.dev 包查询和 OpenAlex 学术检索；电商与其余学术源尚未开始。
 
 ## 阶段 0：设计基线
 
@@ -22,7 +22,7 @@
 3. OSV 与 deps.dev 查询；
 4. OpenAlex 查询（已实现）；Crossref、Semantic Scholar 和 arXiv 按字段缺口后续增加；
 5. 一个电商数据源及一个小型 watchlist；
-6. SQLite 缓存、上游速率限制和统一错误模型。
+6. SQLite 缓存、上游速率限制和统一错误模型（已实现：分级 TTL、stale 回退、调用方 429、上游令牌桶与任务队列契约）。
 
 验收重点：
 
@@ -88,7 +88,7 @@
 
 ## 阶段 5：独立渲染或复杂解析节点
 
-仅当确有大量页面必须执行 JS 或复杂 PDF 解析时，将任务迁往独立机器或外部服务。VPS 只提交小批量任务并获取结果，不常驻 Chromium、GROBID 或大型模型。
+仅当确有大量页面必须执行 JS 或复杂 PDF 解析时，将任务迁往独立机器或外部服务。VPS 只提交小批量任务并获取结果，不常驻 Chromium、GROBID 或大型模型。具体分工与切换触发线见 [deployment.md](deployment.md) 的方案 B。
 
 ## 持续评测指标
 

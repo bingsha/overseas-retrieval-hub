@@ -2,7 +2,7 @@
 
 面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台已有的 1 核 1 GB 海外 VPS 上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
-> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询和 OpenAlex 学术检索；电商与其余学术数据源尚未实现。
+> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询和 OpenAlex 学术检索；电商与其余学术数据源尚未实现。
 
 ## 建设原则
 
@@ -51,6 +51,14 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true"
 ```
 
+### 缓存、限流与任务契约
+
+- 所有检索结果经 SQLite 缓存，按数据源分级 TTL：仓库 10 分钟、Release 5 分钟、commit 代码快照长期、OSV/deps.dev 1 小时、OpenAlex 24 小时。
+- 命中缓存时结果带 `cached: true`，`fetched_at` 保持原始抓取时间；条目过期且上游 429/5xx/超时时返回旧值，并同时标 `cached: true` 与 `stale: true`。404 与解析错误不会用旧值掩盖。
+- 除 `/healthz` 外的端点默认限流 60 次/分钟（`RATE_LIMIT_PER_MINUTE`），超限返回 429 与 `Retry-After`；上游调用另有按 provider 的令牌桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`）。
+- `CACHE_ENABLED=false` 可关闭缓存，`0` 可关闭对应限流。
+- 同一个 SQLite 文件还保存 `jobs` 任务表，作为未来国内计算面 worker 的契约：幂等键、租约、重试次数与结果字段均已定义（见 [architecture.md](docs/architecture.md) 6.2 节）；worker 以拉取方式工作，不需要公网入站端口或独立域名。
+
 ## VPS 试运行
 
 当前实现可在目标 1 核 1 GB VPS 上做小范围试运行，但不建议直接作为公网生产服务暴露。
@@ -62,10 +70,10 @@ cp .env.example .env   # 设置强随机 RETRIEVAL_API_TOKEN，建议同时配�
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-- 只监听 `127.0.0.1`，前面用 Caddy/Nginx 终止 TLS 并反向代理，不要直接暴露 8000 端口。
-- 用 systemd 托管并自动重启，配置日志轮转与 1–2 GB swap；仓库暂不提供 Dockerfile、systemd 与 Caddy 样例。
+- 只监听 `127.0.0.1`，前面用 Caddy/Nginx 终止 TLS 并反向代理，不要直接暴露 8000 端口。`deploy/` 提供 Caddyfile 与 systemd 样例，替换域名后即可使用。
+- 用 systemd 托管并自动重启，配置日志轮转与 1–2 GB swap；样例已含 `MemoryMax=300M` 与 `CPUQuota`。
 - 除 `/healthz` 外的端点都需要 Bearer Token，token 必须是强随机值；泄漏后可直接消耗上游配额。
-- 当前尚无 SQLite 缓存与调用方限流（路线图阶段 1 第 6 项），每次请求都会直达上游，试运行期应控制调用量并关注 GitHub/OpenAlex 限额。
+- 已内置 SQLite 缓存与调用方限流：缓存默认开启，调用方默认 60 次/分钟，超限返回 429 与 `Retry-After`。`/v1/fetch` 等阶段 2 端点尚未实现。
 
 ## 目标架构
 
@@ -93,6 +101,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ## 文档导航
 
 - [架构与资源约束](docs/architecture.md)
+- [部署形态与演进路线](docs/deployment.md)
 - [数据源选择和使用约束](docs/data-sources.md)
 - [成本估算与成本控制](docs/costs.md)
 - [实施路线与验收标准](docs/roadmap.md)
@@ -116,8 +125,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```text
 .
 ├─ AGENTS.md                 # AI 编码 Agent 的项目指令（地图 + 硬规则）
-├─ app/                      # FastAPI 服务：config、api、models、adapters、services、http_client、main
+├─ app/                      # FastAPI 服务：config、api、models、adapters、services、store、http_client、main
 ├─ config/                   # 数据源和 watchlist 样例
+├─ deploy/                   # Caddyfile 与 systemd 部署样例
 ├─ docs/                     # 架构、数据源、成本和路线图
 ├─ evals/                    # 电商、开源、学术评测样例
 ├─ tests/                    # 应用测试与 skill 规范、覆盖率门禁单测

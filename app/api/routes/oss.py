@@ -7,7 +7,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import get_oss_service, require_query_param, require_token
+from app.api.deps import (
+    enforce_rate_limit,
+    get_oss_service,
+    require_query_param,
+    require_token,
+)
 from app.errors import ApiError, ErrorCode
 from app.models.oss import DEPS_DEV_SYSTEMS, OssSearchResponse
 from app.services.oss import OssService
@@ -17,7 +22,10 @@ COMMIT_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}$")
 SUPPORTED_PROVIDERS = frozenset({"github", "osv", "deps.dev"})
 GITHUB_KINDS = frozenset({"repository", "releases", "code"})
 
-router = APIRouter(tags=["oss"], dependencies=[Depends(require_token)])
+router = APIRouter(
+    tags=["oss"],
+    dependencies=[Depends(require_token), Depends(enforce_rate_limit)],
+)
 
 
 @router.get("/v1/oss/search", response_model=OssSearchResponse, summary="Search OSS sources")

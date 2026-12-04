@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import math
 import secrets
 from typing import Annotated
 
@@ -9,8 +11,10 @@ from fastapi import Header, Request
 
 from app.config import Settings
 from app.errors import ApiError, ErrorCode
+from app.rate_limit import CallerRateLimiter, UpstreamLimiter
 from app.services.oss import OssService, build_oss_service
 from app.services.scholar import ScholarService, build_scholar_service
+from app.store.cache import CacheStore
 
 
 def get_settings(request: Request) -> Settings:
@@ -18,12 +22,30 @@ def get_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def get_cache_store(request: Request) -> CacheStore | None:
+    return request.app.state.cache_store
+
+
+def get_upstream_limiter(request: Request) -> UpstreamLimiter:
+    return request.app.state.upstream_limiter
+
+
 def get_oss_service(request: Request) -> OssService:
-    return build_oss_service(request.app.state.http_client, get_settings(request))
+    return build_oss_service(
+        request.app.state.http_client,
+        get_settings(request),
+        cache=get_cache_store(request),
+        limiter=get_upstream_limiter(request),
+    )
 
 
 def get_scholar_service(request: Request) -> ScholarService:
-    return build_scholar_service(request.app.state.http_client, get_settings(request))
+    return build_scholar_service(
+        request.app.state.http_client,
+        get_settings(request),
+        cache=get_cache_store(request),
+        limiter=get_upstream_limiter(request),
+    )
 
 
 def require_query_param(name: str, value: str | None) -> str:
@@ -36,6 +58,21 @@ def require_query_param(name: str, value: str | None) -> str:
             f"invalid request parameter: {name}",
         )
     return normalised
+
+
+async def enforce_rate_limit(request: Request) -> None:
+    """Reject callers that exceed their per-minute budget."""
+    limiter: CallerRateLimiter = request.app.state.caller_limiter
+    caller_id = getattr(request.state, "caller_id", "anonymous")
+    retry_after = limiter.check(caller_id)
+    if retry_after is None:
+        return
+    raise ApiError(
+        429,
+        ErrorCode.RATE_LIMITED,
+        "caller rate limit exceeded",
+        headers={"Retry-After": str(max(1, math.ceil(retry_after)))},
+    )
 
 
 async def require_token(
@@ -62,3 +99,5 @@ async def require_token(
             "missing or invalid bearer token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    # 只保留指纹用于限流分桶，避免在进程状态里保存令牌原文。
+    request.state.caller_id = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]

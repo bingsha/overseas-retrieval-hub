@@ -121,6 +121,16 @@ OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached`
 
 所有缓存策略还需服从上游服务条款。响应必须标明缓存状态和数据时间，调用方需要新数据时可以显式请求刷新，但仍受速率限制。
 
+### 6.1 已实现的缓存与限流
+
+`app/store/` 提供 SQLite TTL 缓存与任务队列表，缓存按数据源分级：GitHub 仓库 10 分钟、Release 5 分钟、按 commit SHA 的代码快照长期保存（内容不可变）、OSV 与 deps.dev 1 小时、OpenAlex 24 小时。命中时结果标 `cached: true` 并保留原始 `fetched_at`；条目过期后若上游返回 429/5xx/超时，返回旧值并同时标 `cached: true` 与 `stale: true`；404、参数错误与解析失败不回退旧值，避免把已删除资源伪装成可用数据。
+
+调用方限流按 token 指纹分桶，默认 60 次/分钟（`RATE_LIMIT_PER_MINUTE`，0 关闭），超限返回 429 与 `Retry-After`。上游限流按 provider 分桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`，默认 60），桶空时短暂等待而非直接失败，避免冷缓存批量刷新被误判为故障。两项限流均为进程内状态，与单 worker 部署一致。
+
+### 6.2 任务队列契约（为外部计算面预留）
+
+`app/models/tasks.py` 与 `jobs` 表定义网关与未来国内计算面 worker 之间的契约：任务类型（`extract_text`、`parse_pdf`、`embedding`、`index_document`）、幂等键（缺省由任务类型与 payload 哈希生成）、租约（`lease_owner`、`lease_expires_at`）、重试（`attempts` 对 `max_attempts`，默认 3 次）与结果字段。worker 采用拉取模式，网关只负责入队与状态查询，worker 无需公网入站端口或独立域名。
+
 ## 7. 安全要求
 
 `/fetch` 本质上是受控网络出口，必须防止服务器端请求伪造（SSRF）：

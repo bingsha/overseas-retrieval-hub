@@ -40,6 +40,7 @@ class OpenAlexWorkResult(BaseModel):
     open_access_url: str | None = None
     fetched_at: datetime
     cached: bool = False
+    stale: bool = False
     metadata: ScholarMetadata = Field(default_factory=ScholarMetadata)
 
 
@@ -56,3 +57,10 @@ class ScholarSearchResponse(BaseModel):
     degraded: bool = False
     partial: bool = False
     reason: str | None = None
+
+    def mark_cached(self, *, cached: bool, stale: bool = False) -> ScholarSearchResponse:
+        """Flag every result with how it was served."""
+        for result in self.results:
+            result.cached = cached
+            result.stale = stale
+        return self

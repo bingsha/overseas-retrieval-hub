@@ -6,14 +6,22 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import get_scholar_service, require_query_param, require_token
+from app.api.deps import (
+    enforce_rate_limit,
+    get_scholar_service,
+    require_query_param,
+    require_token,
+)
 from app.errors import ApiError, ErrorCode
 from app.models.scholar import ScholarSearchResponse
 from app.services.scholar import ScholarService
 
 SUPPORTED_PROVIDERS = frozenset({"openalex"})
 
-router = APIRouter(tags=["scholar"], dependencies=[Depends(require_token)])
+router = APIRouter(
+    tags=["scholar"],
+    dependencies=[Depends(require_token), Depends(enforce_rate_limit)],
+)
 
 
 @router.get(

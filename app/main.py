@@ -21,6 +21,9 @@ from app.errors import ApiError, ErrorCode
 from app.http_client import build_http_client
 from app.logging_config import request_id_var, setup_logging
 from app.models.errors import ErrorDetail, ErrorEnvelope
+from app.rate_limit import CallerRateLimiter, UpstreamLimiter
+from app.store.cache import CacheStore
+from app.store.schema import init_db
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -93,6 +96,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        cache_store = None
+        if resolved.cache_enabled:
+            init_db(resolved.sqlite_path)
+            cache_store = CacheStore(resolved.sqlite_path)
+        application.state.cache_store = cache_store
+        application.state.caller_limiter = CallerRateLimiter(resolved.rate_limit_per_minute)
+        application.state.upstream_limiter = UpstreamLimiter(
+            resolved.upstream_rate_limit_per_minute
+        )
         application.state.http_client = build_http_client(resolved)
         try:
             yield

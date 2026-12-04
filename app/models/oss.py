@@ -96,6 +96,7 @@ class OssRepositoryResult(BaseModel):
     pushed_at: datetime | None = None
     fetched_at: datetime
     cached: bool = False
+    stale: bool = False
     metadata: OssMetadata = Field(default_factory=OssMetadata)
 
 
@@ -117,6 +118,7 @@ class GitHubReleaseResult(BaseModel):
     published_at: datetime | None = None
     fetched_at: datetime
     cached: bool = False
+    stale: bool = False
     metadata: OssMetadata = Field(default_factory=OssMetadata)
 
 
@@ -135,6 +137,7 @@ class GitHubCodeResult(BaseModel):
     blob_sha: str | None = None
     fetched_at: datetime
     cached: bool = False
+    stale: bool = False
     metadata: OssMetadata = Field(default_factory=OssMetadata)
 
 
@@ -168,6 +171,7 @@ class OsvVulnerabilityResult(BaseModel):
     vulnerabilities: list[OsvVulnerability] = Field(default_factory=list)
     fetched_at: datetime
     cached: bool = False
+    stale: bool = False
     metadata: OsvMetadata = Field(default_factory=OsvMetadata)
 
 
@@ -202,6 +206,7 @@ class DepsDevPackageResult(BaseModel):
     dependencies: list[DepsDevDependency] = Field(default_factory=list)
     fetched_at: datetime
     cached: bool = False
+    stale: bool = False
     metadata: DepsDevMetadata
 
 
@@ -227,3 +232,10 @@ class OssSearchResponse(BaseModel):
     degraded: bool = False
     partial: bool = False
     reason: str | None = None
+
+    def mark_cached(self, *, cached: bool, stale: bool = False) -> OssSearchResponse:
+        """Flag every result with how it was served."""
+        for result in self.results:
+            result.cached = cached
+            result.stale = stale
+        return self

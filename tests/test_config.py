@@ -13,6 +13,9 @@ def test_defaults() -> None:
     assert settings.http_timeout_seconds == 20.0
     assert settings.fetch_max_bytes == 5_000_000
     assert settings.fetch_concurrency == 2
+    assert settings.cache_enabled is True
+    assert settings.rate_limit_per_minute == 60
+    assert settings.upstream_rate_limit_per_minute == 60
     assert settings.log_level == "INFO"
 
 
@@ -52,3 +55,20 @@ def test_fetch_concurrency_is_bounded(concurrency: int) -> None:
 def test_positive_limits(field: str, value: int) -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **{field: value})
+
+
+def test_rate_limits_allow_zero_to_disable() -> None:
+    settings = Settings(
+        _env_file=None,
+        rate_limit_per_minute=0,
+        upstream_rate_limit_per_minute=0,
+    )
+
+    assert settings.rate_limit_per_minute == 0
+    assert settings.upstream_rate_limit_per_minute == 0
+
+
+@pytest.mark.parametrize("field", ["rate_limit_per_minute", "upstream_rate_limit_per_minute"])
+def test_rate_limits_reject_negative(field: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{field: -1})

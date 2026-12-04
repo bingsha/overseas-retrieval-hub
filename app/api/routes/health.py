@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends
 
 from app import __version__
-from app.api.deps import require_token
+from app.api.deps import enforce_rate_limit, require_token
 from app.models.health import HealthResponse
 
 router = APIRouter(tags=["health"])
@@ -27,7 +27,7 @@ async def healthz() -> HealthResponse:
     "/v1/health",
     response_model=HealthResponse,
     summary="Authenticated health check",
-    dependencies=[Depends(require_token)],
+    dependencies=[Depends(require_token), Depends(enforce_rate_limit)],
 )
 async def health() -> HealthResponse:
     return _health()

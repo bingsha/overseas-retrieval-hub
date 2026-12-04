@@ -12,6 +12,7 @@ from app.main import create_app
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 def make_client(settings: Settings) -> TestClient:
@@ -70,8 +71,13 @@ def test_caller_request_id_is_echoed(client: TestClient) -> None:
     assert response.json()["error"]["request_id"] == "caller-request-id"
 
 
-def test_missing_server_token_fails_closed() -> None:
-    unconfigured = Settings(_env_file=None, api_token="", log_level="ERROR")
+def test_missing_server_token_fails_closed(tmp_path: Path) -> None:
+    unconfigured = Settings(
+        _env_file=None,
+        api_token="",
+        log_level="ERROR",
+        sqlite_path=tmp_path / "retrieval.db",
+    )
 
     with make_client(unconfigured) as test_client:
         response = test_client.get("/v1/health", headers={"Authorization": "Bearer anything"})

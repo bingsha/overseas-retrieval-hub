@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     openalex_base_url: str = "https://api.openalex.org"
     openalex_mailto: str = ""
     sqlite_path: Path = Path("./data/retrieval.db")
+    cache_enabled: bool = True
+    rate_limit_per_minute: int = Field(default=60, ge=0)
+    upstream_rate_limit_per_minute: int = Field(default=60, ge=0)
     searxng_base_url: str | None = None
     http_timeout_seconds: float = Field(default=20.0, gt=0)
     fetch_max_bytes: int = Field(default=5_000_000, gt=0)
