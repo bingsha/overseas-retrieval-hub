@@ -11,8 +11,14 @@ import pytest
 from app.adapters.amazon_page import RobotsCache
 from app.adapters.lark_webhook import LarkWebhookClient
 from app.config import get_settings
+from app.errors import ApiError, ErrorCode
 from app.jobs.ecommerce_watchlist import main, run_watchlist
-from app.models.ecommerce import EcommerceSnapshot
+from app.models.ecommerce import (
+    EcommerceSearchQuery,
+    EcommerceSearchResponse,
+    EcommerceSnapshot,
+    EcommerceSourceStatus,
+)
 from app.services.ecommerce import EcommerceService, build_ecommerce_service
 from app.services.watchlist import EcommerceWatchlist, WatchlistItem, Watchlists
 from app.store.ecommerce_snapshots import SnapshotStore
@@ -22,7 +28,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ASIN = "B0EXAMPLE1"
-NOW = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+# 与适配器使用的真实时钟对齐，避免固定日期在系统时钟变化后变成未来时间。
+NOW = datetime.now(UTC).replace(microsecond=0)
 ROBOTS_OK = "User-agent: *\nDisallow: /gp/cart/\n"
 PRODUCT_HTML = (
     '<script type="application/ld+json">'
@@ -282,3 +289,124 @@ def test_main_returns_0_when_disabled(tmp_path: Path, monkeypatch: pytest.Monkey
         assert main() == 0
     finally:
         get_settings.cache_clear()
+
+
+class _StubService:
+    """返回固定响应，用于覆盖 EcommerceService 无法自然产生的分支。"""
+
+    def __init__(self, response: EcommerceSearchResponse) -> None:
+        self._response = response
+
+    async def search(self, **_kwargs: object) -> EcommerceSearchResponse:
+        return self._response
+
+
+class _FailingNotifier:
+    async def send(self, _card: dict) -> None:
+        raise ApiError(502, ErrorCode.UPSTREAM_UNAVAILABLE, "webhook down")
+
+
+def _watchlists(asin: str = ASIN) -> Watchlists:
+    return Watchlists(ecommerce=EcommerceWatchlist(enabled=True, items=[WatchlistItem(asin=asin)]))
+
+
+async def test_stale_cache_response_is_treated_as_capture_failure(tmp_path: Path) -> None:
+    """serve_cached 回放的过期快照不能当作当日成功采集。"""
+    db_path = tmp_path / "retrieval.db"
+    init_db(db_path)
+    store = SnapshotStore(db_path)
+
+    stale_snapshot = existing_snapshot(
+        page_price=29.99, fetched_at=NOW - timedelta(days=1)
+    ).model_copy(update={"cached": True, "stale": True})
+    response = EcommerceSearchResponse(
+        query=EcommerceSearchQuery(asin=ASIN),
+        results=[stale_snapshot],
+        sources=[
+            EcommerceSourceStatus(name="amazon_page", status="failed", error="upstream unavailable")
+        ],
+        degraded=True,
+    )
+
+    class _Handler:
+        def __init__(self) -> None:
+            self.cards: list[dict] = []
+
+        def handler(self, request: httpx.Request) -> httpx.Response:
+            import json
+
+            self.cards.append(json.loads(request.read().decode()))
+            return httpx.Response(200, json={"code": 0})
+
+    handler = _Handler()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler.handler))
+    notifier = LarkWebhookClient(
+        client, webhook_url="https://open.feishu.cn/open-apis/bot/v2/hook/x"
+    )
+
+    result = await run_watchlist(
+        service=_StubService(response),
+        store=store,
+        notifier=notifier,
+        watchlists=_watchlists(),
+        now=NOW,
+    )
+
+    assert result.captured == 0
+    assert result.failed == 1
+    assert store.latest_per_asin(since=NOW - timedelta(days=365)) == []
+    titles = [card["card"]["header"]["title"]["content"] for card in handler.cards]
+    assert any("采集失败" in title for title in titles)
+
+
+async def test_empty_result_is_treated_as_capture_failure(tmp_path: Path) -> None:
+    webhook = WebhookRecorder()
+    _, store, notifier, watchlists = build_stack(tmp_path, AmazonStub(), webhook)
+    empty = EcommerceSearchResponse(
+        query=EcommerceSearchQuery(asin=ASIN),
+        results=[],
+        sources=[EcommerceSourceStatus(name="amazon_page", status="ok")],
+    )
+
+    result = await run_watchlist(
+        service=_StubService(empty),
+        store=store,
+        notifier=notifier,
+        watchlists=watchlists,
+        now=NOW,
+    )
+
+    assert result.failed == 1
+    assert any("采集失败" in title for title in webhook.titles())
+
+
+async def test_change_alert_failure_keeps_history_for_next_run(tmp_path: Path) -> None:
+    """告警发送失败时不推进基线，下次运行仍能检出同一变更。"""
+    webhook = WebhookRecorder()
+    amazon = AmazonStub(price_map={ASIN: 24.99})
+    service, store, notifier, watchlists = build_stack(tmp_path, amazon, webhook)
+    store.save(existing_snapshot(page_price=29.99, fetched_at=NOW - timedelta(days=1)))
+
+    failed_run = await run_watchlist(
+        service=service,
+        store=store,
+        notifier=_FailingNotifier(),
+        watchlists=watchlists,
+        now=NOW,
+    )
+
+    assert failed_run.changes == 0
+    assert failed_run.alert_failures >= 1
+    # 新价格未写入历史，旧基线保留。
+    latest = store.latest_per_asin(since=NOW - timedelta(days=365))
+    assert [item.page_price for item in latest] == [29.99]
+
+    retry = await run_watchlist(
+        service=service,
+        store=store,
+        notifier=notifier,
+        watchlists=watchlists,
+        now=NOW + timedelta(minutes=1),
+    )
+
+    assert retry.changes == 1

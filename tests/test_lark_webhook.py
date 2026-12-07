@@ -14,7 +14,7 @@ from app.errors import ApiError
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-WEBHOOK = "https://open.feishu.cn/open-apis/bot/v2/hook/secret-token-value"
+WEBHOOK = "https://open.feishu.cn/open-apis/bot/v2/hook/x"
 CARD = {"header": {"title": {"tag": "plain_text", "content": "test"}}, "elements": []}
 
 
@@ -74,4 +74,5 @@ async def test_webhook_url_never_logged(caplog: pytest.LogCaptureFixture) -> Non
     with pytest.raises(ApiError):
         await failing.send(CARD)
 
-    assert "secret-token-value" not in caplog.text
+    assert WEBHOOK not in caplog.text
+    assert "open.feishu.cn" not in caplog.text

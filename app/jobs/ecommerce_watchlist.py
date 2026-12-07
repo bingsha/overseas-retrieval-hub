@@ -49,6 +49,7 @@ class WatchlistRunResult:
     failed: int = 0
     changes: int = 0
     purged: int = 0
+    alert_failures: int = 0
 
 
 async def run_watchlist(
@@ -65,7 +66,7 @@ async def run_watchlist(
 
     timestamp = now or datetime.now(UTC)
     since = timestamp - ALERT_WINDOW
-    captured = failed = changes = 0
+    captured = failed = changes = alert_failures = 0
     summaries: list[EcommerceSnapshot] = []
 
     for item in watchlists.ecommerce.items:
@@ -105,38 +106,65 @@ async def run_watchlist(
             continue
 
         snapshot = response.results[0]
-        previous = store.previous(item.marketplace, asin, before=snapshot.fetched_at)
-        store.save(snapshot)
-        captured += 1
-        summaries.append(snapshot)
+        if response.degraded or snapshot.stale:
+            # 上游不可用时 serve_cached 会回放过期快照并标 stale/degraded；
+            # 这不是当日成功采集，按采集失败告警，且不写入历史污染基线。
+            logger.warning("watchlist capture served stale cache", extra={"asin": asin})
+            failed += 1
+            await _alert_no_data(
+                store,
+                notifier,
+                item.marketplace,
+                asin,
+                "stale cache served after upstream failure",
+                since=since,
+                now=timestamp,
+            )
+            continue
 
-        if previous is None:
-            # 首日只建立基线，不告警。
-            continue
-        change = detect_change(previous, snapshot)
-        if change is None:
-            continue
-        if store.has_alert_since(item.marketplace, asin, "change", since=since):
-            continue
-        if notifier is None:
-            logger.info("price change detected but webhook not configured", extra={"asin": asin})
-            continue
-        try:
-            await notifier.send(build_change_card(snapshot, change))
-        except ApiError:
-            logger.warning("change alert failed to send", exc_info=True)
-            continue
-        store.record_alert(item.marketplace, asin, "change", now=timestamp)
-        changes += 1
+        previous = store.previous(item.marketplace, asin, before=snapshot.fetched_at)
+        summaries.append(snapshot)
+        captured += 1
+
+        change = detect_change(previous, snapshot) if previous is not None else None
+        if change is not None and not store.has_alert_since(
+            item.marketplace, asin, "change", since=since
+        ):
+            if notifier is None:
+                logger.info(
+                    "price change detected but webhook not configured", extra={"asin": asin}
+                )
+            else:
+                try:
+                    await notifier.send(build_change_card(snapshot, change))
+                except ApiError:
+                    # 告警未送达时不落库：保留旧基线，下次运行仍能检出同一变更。
+                    logger.warning(
+                        "change alert failed to send; snapshot left out of history for retry",
+                        exc_info=True,
+                    )
+                    alert_failures += 1
+                    continue
+                store.record_alert(item.marketplace, asin, "change", now=timestamp)
+                changes += 1
+
+        store.save(snapshot)
 
     if notifier is not None:
         try:
             await notifier.send(build_daily_summary_card(summaries, day=timestamp.date()))
         except ApiError:
             logger.warning("daily summary failed to send", exc_info=True)
+            alert_failures += 1
 
     purged = store.purge_before(timestamp - timedelta(days=RETENTION_DAYS))
-    return WatchlistRunResult(captured=captured, failed=failed, changes=changes, purged=purged)
+    return WatchlistRunResult(
+        captured=captured,
+        failed=failed,
+        changes=changes,
+        purged=purged,
+        alert_failures=alert_failures,
+    )
 
 
 async def _alert_no_data(
@@ -207,9 +235,10 @@ def main() -> int:
             "failed": result.failed,
             "changes": result.changes,
             "purged": result.purged,
+            "alert_failures": result.alert_failures,
         },
     )
-    return 0 if result.failed == 0 else 1
+    return 0 if (result.failed == 0 and result.alert_failures == 0) else 1
 
 
 if __name__ == "__main__":
