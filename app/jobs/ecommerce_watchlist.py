@@ -1,0 +1,216 @@
+"""Daily e-commerce watchlist job.
+
+运行方式（由 cron / systemd timer 触发，不进请求路径）::
+
+    python -m app.jobs.ecommerce_watchlist
+
+每次运行 = 一天：逐个 ASIN 采集 → 落快照 → 变更检测 → 飞书告警 → 每日汇总
+→ 清理 90 天前的快照。采集复用 ``EcommerceService``，与 API 共享当日缓存，
+因此同一 ASIN 当天不会重复直采上游。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from app.adapters.amazon_page import RobotsCache
+from app.adapters.lark_webhook import LarkWebhookClient
+from app.config import get_settings
+from app.errors import ApiError
+from app.http_client import build_http_client
+from app.logging_config import setup_logging
+from app.models.ecommerce import EcommerceSnapshot
+from app.services.ecommerce import CircuitBreaker, EcommerceService, build_ecommerce_service
+from app.services.ecommerce_changes import detect_change
+from app.services.ecommerce_notify import (
+    build_change_card,
+    build_daily_summary_card,
+    build_no_data_card,
+)
+from app.services.watchlist import Watchlists, load_watchlists
+from app.store.cache import CacheStore
+from app.store.ecommerce_snapshots import SnapshotStore
+from app.store.schema import init_db
+
+ASIN_PATTERN = re.compile(r"^[A-Z0-9]{10}$")
+RETENTION_DAYS = 90
+ALERT_WINDOW = timedelta(hours=24)
+
+logger = logging.getLogger("app.jobs.ecommerce_watchlist")
+
+
+@dataclass(frozen=True)
+class WatchlistRunResult:
+    captured: int = 0
+    failed: int = 0
+    changes: int = 0
+    purged: int = 0
+
+
+async def run_watchlist(
+    *,
+    service: EcommerceService,
+    store: SnapshotStore,
+    notifier: LarkWebhookClient | None,
+    watchlists: Watchlists,
+    now: datetime | None = None,
+) -> WatchlistRunResult:
+    if not watchlists.ecommerce.enabled:
+        logger.info("ecommerce watchlist disabled")
+        return WatchlistRunResult()
+
+    timestamp = now or datetime.now(UTC)
+    since = timestamp - ALERT_WINDOW
+    captured = failed = changes = 0
+    summaries: list[EcommerceSnapshot] = []
+
+    for item in watchlists.ecommerce.items:
+        asin = item.asin.strip()
+        if ASIN_PATTERN.fullmatch(asin) is None:
+            logger.error("invalid asin in watchlist; skipping", extra={"asin": asin})
+            failed += 1
+            continue
+        try:
+            response = await service.search(
+                marketplace=item.marketplace,
+                asin=asin,
+                today=timestamp.date(),
+            )
+        except ApiError as exc:
+            logger.warning(
+                "watchlist capture failed",
+                extra={"asin": asin, "error": exc.message},
+            )
+            failed += 1
+            await _alert_no_data(
+                store, notifier, item.marketplace, asin, exc.message, since=since, now=timestamp
+            )
+            continue
+        if not response.results:
+            logger.warning("watchlist capture returned no snapshot", extra={"asin": asin})
+            failed += 1
+            await _alert_no_data(
+                store,
+                notifier,
+                item.marketplace,
+                asin,
+                "empty snapshot",
+                since=since,
+                now=timestamp,
+            )
+            continue
+
+        snapshot = response.results[0]
+        previous = store.previous(item.marketplace, asin, before=snapshot.fetched_at)
+        store.save(snapshot)
+        captured += 1
+        summaries.append(snapshot)
+
+        if previous is None:
+            # 首日只建立基线，不告警。
+            continue
+        change = detect_change(previous, snapshot)
+        if change is None:
+            continue
+        if store.has_alert_since(item.marketplace, asin, "change", since=since):
+            continue
+        if notifier is None:
+            logger.info("price change detected but webhook not configured", extra={"asin": asin})
+            continue
+        try:
+            await notifier.send(build_change_card(snapshot, change))
+        except ApiError:
+            logger.warning("change alert failed to send", exc_info=True)
+            continue
+        store.record_alert(item.marketplace, asin, "change", now=timestamp)
+        changes += 1
+
+    if notifier is not None:
+        try:
+            await notifier.send(build_daily_summary_card(summaries, day=timestamp.date()))
+        except ApiError:
+            logger.warning("daily summary failed to send", exc_info=True)
+
+    purged = store.purge_before(timestamp - timedelta(days=RETENTION_DAYS))
+    return WatchlistRunResult(captured=captured, failed=failed, changes=changes, purged=purged)
+
+
+async def _alert_no_data(
+    store: SnapshotStore,
+    notifier: LarkWebhookClient | None,
+    marketplace: str,
+    asin: str,
+    error: str,
+    *,
+    since: datetime,
+    now: datetime,
+) -> None:
+    if notifier is None:
+        return
+    if store.has_alert_since(marketplace, asin, "no_data", since=since):
+        return
+    try:
+        await notifier.send(build_no_data_card(marketplace, asin, error))
+    except ApiError:
+        logger.warning("no-data alert failed to send", exc_info=True)
+        return
+    store.record_alert(marketplace, asin, "no_data", now=now)
+
+
+def main() -> int:
+    settings = get_settings()
+    setup_logging(settings.log_level)
+    try:
+        watchlists = load_watchlists(settings.watchlist_path)
+    except (FileNotFoundError, ValueError) as exc:
+        logger.error("cannot load watchlist: %s", exc)
+        return 2
+    if not watchlists.ecommerce.enabled:
+        logger.info("ecommerce watchlist disabled; nothing to do")
+        return 0
+
+    init_db(settings.sqlite_path)
+    cache = CacheStore(settings.sqlite_path) if settings.cache_enabled else None
+    store = SnapshotStore(settings.sqlite_path)
+
+    async def _run() -> WatchlistRunResult:
+        client = build_http_client(settings)
+        try:
+            service = build_ecommerce_service(
+                client,
+                settings,
+                cache=cache,
+                limiter=None,
+                breaker=CircuitBreaker(),
+                robots_cache=RobotsCache(),
+            )
+            webhook_url = settings.lark_webhook_url.get_secret_value()
+            notifier = LarkWebhookClient(client, webhook_url=webhook_url) if webhook_url else None
+            return await run_watchlist(
+                service=service,
+                store=store,
+                notifier=notifier,
+                watchlists=watchlists,
+            )
+        finally:
+            await client.aclose()
+
+    result = asyncio.run(_run())
+    logger.info(
+        "watchlist run finished",
+        extra={
+            "captured": result.captured,
+            "failed": result.failed,
+            "changes": result.changes,
+            "purged": result.purged,
+        },
+    )
+    return 0 if result.failed == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

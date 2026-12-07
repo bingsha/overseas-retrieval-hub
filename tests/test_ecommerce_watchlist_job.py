@@ -1,0 +1,284 @@
+"""watchlist 每日任务测试：基线不告警、变更告警、失败告警、去重与清理。"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+import httpx
+import pytest
+
+from app.adapters.amazon_page import RobotsCache
+from app.adapters.lark_webhook import LarkWebhookClient
+from app.config import get_settings
+from app.jobs.ecommerce_watchlist import main, run_watchlist
+from app.models.ecommerce import EcommerceSnapshot
+from app.services.ecommerce import EcommerceService, build_ecommerce_service
+from app.services.watchlist import EcommerceWatchlist, WatchlistItem, Watchlists
+from app.store.ecommerce_snapshots import SnapshotStore
+from app.store.schema import init_db
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+ASIN = "B0EXAMPLE1"
+NOW = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+ROBOTS_OK = "User-agent: *\nDisallow: /gp/cart/\n"
+PRODUCT_HTML = (
+    '<script type="application/ld+json">'
+    '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
+    '"offers":{"@type":"Offer","price":"29.99","priceCurrency":"USD"}}'
+    "</script>"
+    '<span id="productTitle">Example Widget</span>'
+    '<span class="a-price"><span class="a-offscreen">$29.99</span></span>'
+)
+
+
+class AmazonStub:
+    """按 ASIN 返回固定 HTML 或错误状态。"""
+
+    def __init__(self, *, price_map: dict[str, float] | None = None) -> None:
+        self._price_map = price_map if price_map is not None else {ASIN: 29.99}
+        self.product_calls = 0
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_OK)
+        asin = request.url.path.rsplit("/", 1)[-1]
+        self.product_calls += 1
+        price = self._price_map.get(asin)
+        if price is None:
+            return httpx.Response(503, text="busy")
+        html = PRODUCT_HTML.replace("29.99", f"{price:.2f}")
+        return httpx.Response(200, text=html)
+
+
+class WebhookRecorder:
+    def __init__(self) -> None:
+        self.cards: list[dict] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        import json
+
+        self.cards.append(json.loads(request.read().decode()))
+        return httpx.Response(200, json={"code": 0})
+
+    def titles(self) -> list[str]:
+        return [card["card"]["header"]["title"]["content"] for card in self.cards]
+
+
+def build_stack(
+    tmp_path: Path,
+    amazon: AmazonStub,
+    webhook: WebhookRecorder | None,
+    *,
+    asins: list[str] | None = None,
+) -> tuple[EcommerceService, SnapshotStore, LarkWebhookClient | None, Watchlists]:
+    db_path = tmp_path / "retrieval.db"
+    init_db(db_path)
+    store = SnapshotStore(db_path)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/open-apis/"):
+            assert webhook is not None
+            return webhook.handler(request)
+        return amazon.handler(request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    service = build_ecommerce_service(
+        client,
+        _SettingsStub(),
+        cache=None,
+        limiter=None,
+        robots_cache=RobotsCache(),
+    )
+    notifier = (
+        LarkWebhookClient(client, webhook_url="https://open.feishu.cn/open-apis/bot/v2/hook/x")
+        if webhook is not None
+        else None
+    )
+    watchlists = Watchlists(
+        ecommerce=EcommerceWatchlist(
+            enabled=True,
+            items=[WatchlistItem(asin=asin) for asin in (asins or [ASIN])],
+        )
+    )
+    return service, store, notifier, watchlists
+
+
+class _SettingsStub:
+    amazon_base_url = "https://www.amazon.com"
+
+
+def existing_snapshot(*, page_price: float, fetched_at: datetime) -> EcommerceSnapshot:
+    return EcommerceSnapshot(
+        asin=ASIN,
+        title="Example Widget",
+        page_price=page_price,
+        currency="USD",
+        field_status={"page_price": "ok"},
+        captured_at=fetched_at,
+        fetched_at=fetched_at,
+        source_url=f"https://www.amazon.com/dp/{ASIN}",
+    )
+
+
+async def test_first_run_records_baseline_without_change_alert(tmp_path: Path) -> None:
+    webhook = WebhookRecorder()
+    service, store, notifier, watchlists = build_stack(tmp_path, AmazonStub(), webhook)
+
+    result = await run_watchlist(
+        service=service, store=store, notifier=notifier, watchlists=watchlists, now=NOW
+    )
+
+    assert result.captured == 1
+    assert result.changes == 0
+    assert result.failed == 0
+    assert "价格变更" not in "".join(webhook.titles())
+    # 汇总卡片仍然发出。
+    assert any("每日价格汇总" in title for title in webhook.titles())
+    # 基线已落库（快照 fetched_at 取真实采集时刻，故按时间窗查询）。
+    assert store.latest_per_asin(since=NOW - timedelta(days=1))
+
+
+async def test_price_change_sends_one_alert_and_dedups_on_rerun(tmp_path: Path) -> None:
+    webhook = WebhookRecorder()
+    amazon = AmazonStub(price_map={ASIN: 24.99})
+    service, store, notifier, watchlists = build_stack(tmp_path, amazon, webhook)
+    store.save(existing_snapshot(page_price=29.99, fetched_at=NOW - timedelta(days=1)))
+
+    first = await run_watchlist(
+        service=service, store=store, notifier=notifier, watchlists=watchlists, now=NOW
+    )
+    second = await run_watchlist(
+        service=service,
+        store=store,
+        notifier=notifier,
+        watchlists=watchlists,
+        now=NOW + timedelta(minutes=5),
+    )
+
+    assert first.changes == 1
+    assert second.changes == 0
+    alert_titles = [title for title in webhook.titles() if "价格变更" in title]
+    assert len(alert_titles) == 1
+
+
+async def test_upstream_failure_sends_no_data_alert_and_other_items_continue(
+    tmp_path: Path,
+) -> None:
+    webhook = WebhookRecorder()
+    amazon = AmazonStub(price_map={"B0GOOD0001": 19.99})
+    service, store, notifier, watchlists = build_stack(
+        tmp_path, amazon, webhook, asins=["B0MISSING1", "B0GOOD0001"]
+    )
+
+    result = await run_watchlist(
+        service=service, store=store, notifier=notifier, watchlists=watchlists, now=NOW
+    )
+
+    assert result.failed == 1
+    assert result.captured == 1
+    titles = webhook.titles()
+    assert any("采集失败" in title for title in titles)
+    assert any("每日价格汇总" in title for title in titles)
+
+
+async def test_no_data_alert_is_deduped_within_24_hours(tmp_path: Path) -> None:
+    webhook = WebhookRecorder()
+    amazon = AmazonStub(price_map={})
+    service, store, notifier, watchlists = build_stack(tmp_path, amazon, webhook)
+
+    await run_watchlist(
+        service=service, store=store, notifier=notifier, watchlists=watchlists, now=NOW
+    )
+    await run_watchlist(
+        service=service,
+        store=store,
+        notifier=notifier,
+        watchlists=watchlists,
+        now=NOW + timedelta(hours=1),
+    )
+
+    failures = [title for title in webhook.titles() if "采集失败" in title]
+    assert len(failures) == 1
+
+
+async def test_purges_snapshots_older_than_90_days(tmp_path: Path) -> None:
+    webhook = WebhookRecorder()
+    service, store, notifier, watchlists = build_stack(tmp_path, AmazonStub(), webhook)
+    store.save(existing_snapshot(page_price=9.99, fetched_at=NOW - timedelta(days=91)))
+
+    result = await run_watchlist(
+        service=service, store=store, notifier=notifier, watchlists=watchlists, now=NOW
+    )
+
+    assert result.purged == 1
+    assert store.latest_per_asin(since=NOW - timedelta(days=365))[0].page_price == 29.99
+
+
+async def test_runs_without_webhook_configured(tmp_path: Path) -> None:
+    service, store, notifier, watchlists = build_stack(tmp_path, AmazonStub(), webhook=None)
+
+    result = await run_watchlist(
+        service=service, store=store, notifier=notifier, watchlists=watchlists, now=NOW
+    )
+
+    assert notifier is None
+    assert result.captured == 1
+    assert result.failed == 0
+
+
+async def test_invalid_asin_is_skipped_and_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    webhook = WebhookRecorder()
+    service, store, notifier, watchlists = build_stack(
+        tmp_path, AmazonStub(), webhook, asins=["REPLACE_WITH_ASIN", ASIN]
+    )
+    caplog.set_level("ERROR")
+
+    result = await run_watchlist(
+        service=service, store=store, notifier=notifier, watchlists=watchlists, now=NOW
+    )
+
+    assert result.captured == 1
+    assert result.failed == 1
+    assert "invalid asin" in caplog.text
+
+
+async def test_disabled_watchlist_does_nothing(tmp_path: Path) -> None:
+    webhook = WebhookRecorder()
+    service, store, notifier, watchlists = build_stack(tmp_path, AmazonStub(), webhook)
+    watchlists.ecommerce.enabled = False
+
+    result = await run_watchlist(
+        service=service, store=store, notifier=notifier, watchlists=watchlists, now=NOW
+    )
+
+    assert result.captured == 0
+    assert webhook.cards == []
+
+
+def test_main_returns_2_when_watchlist_file_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WATCHLIST_PATH", str(tmp_path / "absent.yaml"))
+    monkeypatch.setenv("RETRIEVAL_API_TOKEN", "test-token")
+    get_settings.cache_clear()
+    try:
+        assert main() == 2
+    finally:
+        get_settings.cache_clear()
+
+
+def test_main_returns_0_when_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "watchlists.yaml"
+    path.write_text("ecommerce:\n  enabled: false\n  items: []\n", encoding="utf-8")
+    monkeypatch.setenv("WATCHLIST_PATH", str(path))
+    monkeypatch.setenv("RETRIEVAL_API_TOKEN", "test-token")
+    get_settings.cache_clear()
+    try:
+        assert main() == 0
+    finally:
+        get_settings.cache_clear()

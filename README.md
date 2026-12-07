@@ -2,7 +2,7 @@
 
 面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台已有的 1 核 1 GB 海外 VPS 上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
-> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询、OpenAlex 学术检索和 Amazon 公开页价格快照（当日缓存 + 当日熔断，见 [ecommerce-monitoring.md](docs/ecommerce-monitoring.md)）；电商 watchlist 调度与其余学术数据源尚未实现。
+> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询、OpenAlex 学术检索、Amazon 公开页价格快照（当日缓存 + 当日熔断）和 watchlist 每日任务（快照留存 90 天、变更检测、飞书提醒与汇总）；其余学术数据源尚未实现。
 
 ## 建设原则
 
@@ -63,6 +63,21 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 - 除 `/healthz` 外的端点默认限流 60 次/分钟（`RATE_LIMIT_PER_MINUTE`），超限返回 429 与 `Retry-After`；上游调用另有按 provider 的令牌桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`）。
 - `CACHE_ENABLED=false` 可关闭缓存，`0` 可关闭对应限流。
 - 同一个 SQLite 文件还保存 `jobs` 任务表，作为未来国内计算面 worker 的契约：幂等键、租约、重试次数与结果字段均已定义（见 [architecture.md](docs/architecture.md) 6.2 节）；worker 以拉取方式工作，不需要公网入站端口或独立域名。
+
+### 电商 watchlist 每日任务（M2）
+
+`python -m app.jobs.ecommerce_watchlist` 每天运行一次（cron / systemd timer），不做常驻循环，也不进入请求路径：
+
+- 读取 `WATCHLIST_PATH`（默认 `config/watchlists.yaml`，格式见 [watchlists.example.yaml](config/watchlists.example.yaml) 的 `ecommerce.items`）；`enabled: false` 时直接退出。
+- 逐 ASIN 采集并写入 `ecommerce_snapshots`（保留 90 天，超期自动清理）；与 API 共享当日缓存，同一 ASIN 当天不会重复直采上游。
+- 与上一快照比较 `page_price` / `promo_type` / `promo_text`；有变化发飞书变更卡片。首日只建基线不告警；每 ASIN 每 24 小时最多 1 条同类告警（变更与无数据分别去重）。
+- 采集失败发「无数据」卡片，不静默；最后发一张每日汇总卡片（商品、原价、促销、折后价、链接）。
+- 飞书地址只放 `.env` 的 `LARK_WEBHOOK_URL`；未配置时任务照常采集与落库，只跳过推送。有失败项时进程退出码为 1，便于 cron 监控。
+
+```cron
+# 每天 09:10（服务器本地时区）采集 watchlist 并推送汇总
+10 9 * * * cd /opt/overseas-retrieval-hub && . .venv/bin/activate && python -m app.jobs.ecommerce_watchlist
+```
 
 ## VPS 试运行
 

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from app.store.cache import CacheStore, ttl_seconds_for
-from app.store.schema import init_db
+from app.store.schema import SCHEMA_VERSION, init_db
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -124,7 +124,7 @@ def test_init_db_is_idempotent_and_preserves_rows(tmp_path: Path) -> None:
     # schema 版本已落盘，重复启动不会重建表。
     with closing(sqlite3.connect(db_path)) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 1
+    assert version == SCHEMA_VERSION
 
 
 def test_ecommerce_namespace_ttl_expires_at_next_utc_midnight() -> None:
