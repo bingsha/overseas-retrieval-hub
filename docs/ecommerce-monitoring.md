@@ -85,7 +85,7 @@ source_url         # 商品页 URL（含 ASIN，可作为回查入口）
 ### 4.2 调度与提醒（薄层，走任务/脚本，不走请求路径）
 
 - 每日一次遍历 watchlist（`config/watchlists.yaml`，格式沿用 [watchlists.example.yaml](../config/watchlists.example.yaml) 的 `ecommerce.items`）逐 ASIN 采集并落快照；
-- 变更检测：与上一快照比较 `page_price` / `promo_type` / `promo_text`；变化即发飞书卡片；
+- 变更检测：与上次成功告知的快照比较 `page_price` / `promo_type` / `promo_text`（首次运行以当时快照为基线，旧数据以上一快照初始化）；变化即发飞书卡片；
 - 提醒约束：每 ASIN 每 24 小时最多 1 条变更告警；首日（建立基线）不告警；当日采集失败发"无数据"告警，不静默；
 - 每日汇总：飞书卡片内表格，列商品、原价、促销、折后价、链接；推送时点建议固定早晨（需求单建议）；
 - 快照留存 90 天，超期清理；

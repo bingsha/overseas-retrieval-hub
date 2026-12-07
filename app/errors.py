@@ -15,6 +15,7 @@ class ErrorCode(StrEnum):
     RATE_LIMITED = "rate_limited"
     UPSTREAM_RATE_LIMITED = "upstream_rate_limited"
     UPSTREAM_UNAVAILABLE = "upstream_unavailable"
+    ROBOTS_BLOCKED = "robots_blocked"
     PARSE_FAILED = "parse_failed"
     CACHE_ERROR = "cache_error"
 
