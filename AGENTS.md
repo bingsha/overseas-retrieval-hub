@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本仓是**海外检索网关**（overseas-retrieval-hub）：为跨境电商、开源项目查询、学术研究提供统一、可缓存、可溯源的检索 API。当前处于设计阶段——`docs/` 是方案准绳，`app/` 预留给后续 FastAPI 实现。
+本仓是**海外检索网关**（overseas-retrieval-hub）：为跨境电商、开源项目查询、学术研究提供统一、可缓存、可溯源的检索 API。`app/` 已落地 FastAPI 实现（OSS 与学术检索端点已上线，电商检索待实现）；`docs/` 是方案准绳。
 
 本文件写给所有 AI 编码 Agent，厂商中立（DeepSeek Harness / Codex / Claude Code / Cursor 均可读）。它只是**地图 + 硬规则**，不写架构综述：细节按第 1 节分流，别在这里堆。
 
@@ -10,6 +10,7 @@
 |---|---|
 | 改 `app/` 里的代码 | `app/AGENTS.md`，再加载 skill `dev-quality` |
 | 新增或调整数据源、接口契约 | `docs/data-sources.md`、`docs/architecture.md` |
+| 查开源项目元数据、Release、依赖漏洞、学术文献（需溯源） | skill `retrieval-hub`（`.agents/skills/retrieval-hub/`；接入与端点详见 `docs/client-guide.md`；`RETRIEVAL_BASE_URL`/`RETRIEVAL_API_TOKEN` 只走环境变量） |
 | 引入付费源、评估月成本 | `docs/costs.md`（先算钱，再写码） |
 | 里程碑、验收标准 | `docs/roadmap.md` |
 | 调评测集 | `evals/ecommerce.example.jsonl`、`evals/oss.example.jsonl`、`evals/scholar.example.jsonl` |
@@ -109,6 +110,6 @@
 
 - [ ] `python -m pytest` 通过，或明确说明为何跳过
 - [ ] `ruff check .` 与 `ruff format --check .` 通过
-- [ ] 本轮改动行覆盖率 ≥ 80%：先 `python -m pytest --cov=app --cov-report=xml:coverage.xml`，再 `python .agents/scripts/coverage_gate.py --coverage coverage.xml`（`app/` 尚无代码时该步为 N/A，须在交付里写明）
+- [ ] 本轮改动行覆盖率 ≥ 80%：先 `python -m pytest --cov=app --cov-report=xml:coverage.xml`，再 `python .agents/scripts/coverage_gate.py --coverage coverage.xml`
 - [ ] `git status` 只含预期文件
 - [ ] 需要发到远端的正文已过 `python .agents/scripts/secret_scan.py <file>`
