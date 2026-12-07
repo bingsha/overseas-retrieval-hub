@@ -11,7 +11,8 @@ from app.api.routes.oss import SUPPORTED_PROVIDERS as OSS_PROVIDERS
 from app.api.routes.scholar import SUPPORTED_PROVIDERS as SCHOLAR_PROVIDERS
 from app.models.meta import ApiMetaResponse, EndpointSpec, ParamSpec
 
-# 契约版本与服务版本解耦：只有破坏性变更才递增，路径前缀仍是 /v1。
+# 契约版本与服务版本解耦：仅在客户端需要感知的变更（S2 弃用/语义变化、S3）
+# 时递增；纯增量（新增端点、可选参数、响应字段）不递增，路径前缀保持 /v1。
 API_VERSION = 1
 
 router = APIRouter(

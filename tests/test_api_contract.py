@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import pytest
@@ -97,6 +97,68 @@ def test_retired_path_returns_426_with_upgrade_url(
     assert error["code"] == "endpoint_retired"
     assert error["upgrade_url"] == "https://example.com/v2/oss/search"
     assert error["request_id"] == response.headers["X-Request-ID"]
+    assert response.headers["Link"] == (
+        '<https://example.com/v2/oss/search>; rel="successor-version"'
+    )
+
+
+def test_deprecated_path_keeps_headers_when_auth_fails(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = DeprecatedPath(
+        deprecated_at=datetime(2026, 12, 7, tzinfo=UTC),
+        sunset_at=datetime(2027, 1, 6, tzinfo=UTC),
+    )
+    monkeypatch.setitem(DEPRECATED_PATHS, "/v1/health", entry)
+
+    response = client.get("/v1/health")
+
+    assert response.status_code == 401
+    assert response.headers["Deprecation"] == f"@{int(entry.deprecated_at.timestamp())}"
+    assert response.headers["Sunset"] == "Wed, 06 Jan 2027 00:00:00 GMT"
+
+
+def test_deprecated_path_rejects_naive_dates() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        DeprecatedPath(
+            deprecated_at=datetime(2026, 12, 7),  # 故意构造 naive 时间
+            sunset_at=datetime(2027, 1, 6, tzinfo=UTC),
+        )
+
+
+def test_deprecated_path_normalises_offsets() -> None:
+    offset = timezone(timedelta(hours=8))
+    entry = DeprecatedPath(
+        deprecated_at=datetime(2026, 12, 7, 8, tzinfo=offset),
+        sunset_at=datetime(2027, 1, 6, 8, tzinfo=offset),
+    )
+
+    assert entry.deprecated_at == datetime(2026, 12, 7, 0, tzinfo=UTC)
+    assert entry.sunset_at == datetime(2027, 1, 6, 0, tzinfo=UTC)
+
+
+def test_meta_covers_all_v1_get_routes(client: TestClient) -> None:
+    body = client.get("/v1/meta", headers=AUTH).json()
+    declared = {endpoint["path"] for endpoint in body["endpoints"]}
+    spec = client.app.openapi()
+    routes = {
+        path
+        for path, operations in spec["paths"].items()
+        if path.startswith("/v1/") and path != "/v1/meta" and "get" in operations
+    }
+
+    assert declared == routes
+
+
+def test_meta_params_match_openapi(client: TestClient) -> None:
+    body = client.get("/v1/meta", headers=AUTH).json()
+    spec = client.app.openapi()
+
+    for endpoint in body["endpoints"]:
+        declared = {param["name"] for param in endpoint["params"]}
+        parameters = spec["paths"][endpoint["path"]]["get"].get("parameters", [])
+        documented = {param["name"] for param in parameters if param["in"] == "query"}
+        assert declared == documented, endpoint["path"]
 
 
 def test_paths_without_registration_get_no_deprecation_headers(client: TestClient) -> None:

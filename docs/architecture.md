@@ -79,12 +79,12 @@ OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached`
 
 `/v1` 是冻结的契约前缀：同一路径下只允许新增端点、新增可选参数与新增响应字段；参数改名、字段语义变化和字段删除属于破坏性变更，必须开 `/v2` 双写并保留至少 30 天迁移窗口。
 
-`GET /v1/meta` 是机器可读契约：返回 `api_version`、`service_version`、各端点的参数名、必填条件与枚举取值。客户端和 Agent skill 收到 400/422 时应先查该端点，不允许凭记忆拼 URL。
+`GET /v1/meta` 是机器可读契约：返回 `api_version`、`service_version`、各端点的参数名、必填条件与枚举取值。客户端和 Agent skill 收到 400/422 时应先查该端点，不允许凭记忆拼 URL。`api_version` 只在客户端需要感知的变更（S2 弃用/语义变化、S3）时递增，纯增量（S1）不递增；meta 声明参数名、条件必填与封闭枚举，未声明枚举的参数以服务端 400 提示为准。
 
 弃用与退役由两个机制承载：
 
 - 登记在进程内弃用表的路径，响应带 `Deprecation`（RFC 9745，值为 `@unix` 时间戳）与 `Sunset`（RFC 8594，HTTP-date）头；
-- 退役路径在进入路由前返回 `426 Upgrade Required`，错误码 `endpoint_retired`，并携带 `upgrade_url`。
+- 退役路径在进入路由前返回 `426 Upgrade Required`，错误码 `endpoint_retired`，并携带 `upgrade_url` 与 `Link: <upgrade_url>; rel="successor-version"`。退役判断位于鉴权之前：token 已失效的老客户端也能拿到升级指引；426 用于契约退役而非 HTTP 协议升级，因此不发送 `Upgrade` 头。
 
 变更分级：S1（新增端点/字段/可选参数）直接上 `/v1`；S2（参数或字段语义变化）进入弃用表并公告；S3（删除或改结构）走 `/v2`。S2/S3 必须同时更新 `CHANGELOG.md` 与 GitHub Release。
 

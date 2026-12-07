@@ -38,7 +38,7 @@ If the returned `api_version` is greater than this skill's `metadata.api_version
 6. Do not retry 401/422; fix the token or parameters instead.
 7. If `results` is empty, report the `reason`; do not fabricate data.
 8. Treat `GET /v1/meta` as the authoritative contract. If an endpoint is absent there, say it is not available instead of guessing.
-9. On 400/422 caused by an unknown parameter, fetch `/v1/meta` and rebuild the request from its parameter names and enums; never retry the same hard-coded URL.
+9. On 400/422 caused by an unknown parameter, fetch `/v1/meta` and rebuild the request from its parameter names and declared enums; when a parameter has no declared enum, follow the server's 400 message. Never retry the same hard-coded URL.
 
 ## Endpoints
 

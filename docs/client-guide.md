@@ -137,7 +137,7 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 |---|---|---|
 | 401 | `unauthorized` | 检查 token；不要重试 |
 | 422 | `invalid_request` | 修参数；不要重试 |
-| 426 | `endpoint_retired` | 按错误里的 `upgrade_url` 切换新路径；不要重试 |
+| 426 | `endpoint_retired` | 按错误里的 `upgrade_url` 切换新路径；不要重试（`upgrade_url` 仅 426 有值，其余错误为 null） |
 | 429 | `rate_limited` | 按 `Retry-After` 等待；不要立刻重试 |
 | 502 | `upstream_unavailable` / `parse_failed` | 可退避重试最多 2 次；持续失败报上游异常 |
 | 503 | `upstream_rate_limited` / `server_misconfigured` | 限流可退避；`server_misconfigured` 需运维处理 |
@@ -197,15 +197,16 @@ Skill 是一份 Markdown 指令，不新增进程、不新增依赖；Agent 通�
 
 ```bash
 curl -fsSL -o SKILL.md \
-  "https://raw.githubusercontent.com/bingsha/overseas-retrieval-hub/v0.2.0/.agents/skills/retrieval-hub/SKILL.md"
+  "https://raw.githubusercontent.com/bingsha/overseas-retrieval-hub/vX.Y.Z/.agents/skills/retrieval-hub/SKILL.md"
 ```
 
-升级时把 URL 中的 tag 换成新版本并重新下载；下载后用 frontmatter 里的 `metadata.version` 与 `metadata.api_version` 核对。下方镜像仅作离线参考，差异以仓库 tag 内容为准：
+把 URL 中的 `vX.Y.Z` 换成 `CHANGELOG.md` 中确认过的发布 tag，再重新下载；下载后用 frontmatter 里的 `metadata.version` 与 `metadata.api_version` 核对。下方镜像仅作离线参考，差异以仓库 tag 内容为准：
 
 ```markdown
 ---
 name: retrieval-hub
 description: Query the overseas retrieval gateway for GitHub repos, releases, commit files, OSV vulnerabilities, deps.dev package metadata and OpenAlex scholarly works. Use when the user asks about open-source project metadata, dependency vulnerabilities, package licenses/dependencies, or academic papers that need source URLs and fetch timestamps.
+license: MIT
 metadata:
   version: 0.2.0
   api_version: 1
@@ -242,7 +243,7 @@ If the returned `api_version` is greater than this skill's `metadata.api_version
 6. Do not retry 401/422; fix the token or parameters instead.
 7. If `results` is empty, report the `reason`; do not fabricate data.
 8. Treat `GET /v1/meta` as the authoritative contract. If an endpoint is absent there, say it is not available instead of guessing.
-9. On 400/422 caused by an unknown parameter, fetch `/v1/meta` and rebuild the request from its parameter names and enums; never retry the same hard-coded URL.
+9. On 400/422 caused by an unknown parameter, fetch `/v1/meta` and rebuild the request from its parameter names and declared enums; when a parameter has no declared enum, follow the server's 400 message. Never retry the same hard-coded URL.
 
 ## Endpoints
 

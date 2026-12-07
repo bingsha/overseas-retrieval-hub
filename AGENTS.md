@@ -104,7 +104,7 @@
 
 按需：`systematic-debugging`、`requesting-code-review`、`receiving-code-review`、`executing-plans`、`dispatching-parallel-agents`、`subagent-driven-development`、`finishing-a-development-branch`、`python-standards`、`security-check`、`code-review-dimensions`。
 
-约束：skill 是流程，不是百科；单个 `SKILL.md` 超过 500 行必须拆到 `references/`。技能副本必须来自 `vX.Y.Z` annotated tag 并保留 frontmatter `metadata.version`；无版本号的副本视为脏副本，按 copy-paste distribution 处理。
+约束：skill 是流程，不是百科；单个 `SKILL.md` 超过 500 行必须拆到 `references/`。对外分发的 skill 副本（当前为 retrieval-hub）必须来自 `vX.Y.Z` annotated tag 并保留 frontmatter `metadata.version`；无版本号的副本视为脏副本，按 copy-paste distribution 处理。
 
 ## 7. 交付前验证（缺一不可）
 

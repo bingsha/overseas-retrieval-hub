@@ -19,6 +19,8 @@
 | `test_jobs.py` | 任务队列幂等入队、租约领取与过期重租、完成与失败重试 |
 | `test_rate_limit.py` | 令牌桶容量与补充、调用方分桶、429 与 `Retry-After`、上游节流 |
 | `test_review_regressions.py` | 路径穿越、429/401/404 映射、OSV 分页与 range、deps.dev 降级、缓存键与租约回归 |
+| `test_api_contract.py` | `/v1/meta` 契约声明、参数与 OpenAPI/路由双向一致、`Deprecation`/`Sunset` 头、426 退役与 Link、UTC 校验与归一 |
+| `test_check_version.py` | 版本门禁脚本的 frontmatter 解析（嵌套/重复键）、版本与 api_version 不一致时的退出码 |
 | `test_skills_format.py` | `.agents/skills/` 是否符合 Agent Skills 规范：frontmatter 字段与长度、`name` 与目录同名、正文行数、引用可达且不超过一层、无嵌套 skill |
 | `test_coverage_gate.py` | `.agents/scripts/coverage_gate.py` 的 Cobertura 解析、路径归一、改动行计算 |
 

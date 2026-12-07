@@ -58,6 +58,9 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
 
+      - name: Version consistency
+        run: python .agents/scripts/check_version.py
+
       - name: Pytest with coverage
         run: |
           python -m pytest \
