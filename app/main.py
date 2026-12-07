@@ -17,6 +17,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.responses import Response
 
 from app import __version__
+from app.adapters.amazon_page import RobotsCache
 from app.api.deprecation import DeprecationMiddleware
 from app.api.router import api_router
 from app.config import Settings, get_settings
@@ -25,6 +26,7 @@ from app.http_client import build_http_client
 from app.logging_config import request_id_var, setup_logging
 from app.models.errors import ErrorDetail, ErrorEnvelope
 from app.rate_limit import CallerRateLimiter, UpstreamLimiter
+from app.services.ecommerce import CircuitBreaker
 from app.store.cache import CacheStore
 from app.store.schema import init_db
 
@@ -116,6 +118,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.upstream_limiter = UpstreamLimiter(
             resolved.upstream_rate_limit_per_minute
         )
+        # 熔断与 robots 缓存必须跨请求存活：service 每请求新建，状态放 app.state。
+        application.state.ecommerce_breaker = CircuitBreaker()
+        application.state.robots_cache = RobotsCache()
         application.state.http_client = build_http_client(resolved)
         try:
             yield

@@ -34,7 +34,7 @@ If the returned `api_version` is greater than this skill's `metadata.api_version
 2. Always keep `source_url` and `fetched_at` in the answer.
 3. If `cached` is true, say the data is cached; if `stale` is true, warn that it may be outdated.
 4. On 429, wait for `Retry-After` seconds instead of retrying immediately.
-5. On 5xx or timeout, retry at most twice with backoff; then report the error code and `request_id`.
+5. On 5xx or timeout, retry at most twice with backoff, except 503 `robots_blocked` which must not be retried; then report the error code and `request_id`.
 6. Do not retry 401/422; fix the token or parameters instead.
 7. If `results` is empty, report the `reason`; do not fabricate data.
 8. Treat `GET /v1/meta` as the authoritative contract. If an endpoint is absent there, say it is not available instead of guessing.
@@ -83,6 +83,15 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "$RETRIEVAL_BASE_URL/v1/scholar/search?provider=openalex&query=QUERY&open_access_only=true&limit=10"
 ```
+
+### Amazon product price snapshot
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/ecommerce/search?provider=amazon_page&marketplace=amazon_us&asin=ASIN10CHARS"
+```
+
+Only `provider=amazon_page` and `marketplace=amazon_us` are supported. A 503 `robots_blocked` means the source forbids fetching; report it and do not retry through other paths.
 
 ## Answer format
 

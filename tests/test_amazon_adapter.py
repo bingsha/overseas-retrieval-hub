@@ -1,0 +1,261 @@
+"""Amazon 公开页适配器测试：robots 判定、单次抓取不重试、错误映射。
+
+一律不联网：robots.txt 与商品页都走 ``httpx.MockTransport``。
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+import httpx
+import pytest
+
+from app.adapters.amazon_page import AmazonPageAdapter, RobotsCache
+from app.errors import ApiError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+PRODUCT_HTML = (
+    '<script type="application/ld+json">'
+    '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
+    '"offers":{"@type":"Offer","price":"29.99","priceCurrency":"USD"}}'
+    "</script>"
+    '<span id="productTitle">Example Widget</span>'
+    '<span class="a-price a-text-price"><span class="a-offscreen">$39.99</span></span>'
+    '<span class="a-price"><span class="a-offscreen">$29.99</span></span>'
+)
+ROBOTS_ALLOWED = "User-agent: *\nDisallow: /gp/cart/\n"
+
+
+def _adapter(
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> tuple[AmazonPageAdapter, list[httpx.Request]]:
+    requests: list[httpx.Request] = []
+
+    def counting_handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return handler(request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(counting_handler))
+    adapter = AmazonPageAdapter(client, base_url="https://www.amazon.com")
+    return adapter, requests
+
+
+async def test_fetch_returns_snapshot() -> None:
+    adapter, requests = _adapter(lambda request: httpx.Response(200, text=PRODUCT_HTML))
+
+    snapshot = await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert snapshot.asin == "B0EXAMPLE1"
+    assert snapshot.source == "amazon_page"
+    assert snapshot.source_url == "https://www.amazon.com/dp/B0EXAMPLE1"
+    assert snapshot.title == "Example Widget"
+    assert snapshot.page_price == 29.99
+    assert snapshot.list_price == 39.99
+    assert snapshot.currency == "USD"
+    assert snapshot.captured_at == snapshot.fetched_at
+    # 只访问商品页路径，robots 未缓存时先取一次 robots.txt。
+    paths = [request.url.path for request in requests]
+    assert "/dp/B0EXAMPLE1" in paths
+
+
+async def test_fetch_reuses_cached_robots() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_ALLOWED)
+        return httpx.Response(200, text=PRODUCT_HTML)
+
+    adapter, _ = _adapter(handler)
+    await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+    await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE2")
+
+    assert calls.count("/robots.txt") == 1
+
+
+async def test_fetch_maps_missing_fields() -> None:
+    adapter, _ = _adapter(
+        lambda _request: httpx.Response(200, text="<html><body>page</body></html>")
+    )
+
+    snapshot = await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert snapshot.page_price is None
+    assert snapshot.field_status["page_price"] == "missing"
+
+
+async def test_fetch_503_raises_without_retry() -> None:
+    adapter, requests = _adapter(lambda _request: httpx.Response(503, text="busy"))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "upstream_unavailable"
+    assert exc_info.value.upstream_status == 503
+    # 熔断场景不计入重试：商品页只收到 1 次请求（robots.txt 是独立请求）。
+    product_requests = [r for r in requests if r.url.path == "/dp/B0EXAMPLE1"]
+    assert len(product_requests) == 1
+
+
+async def test_fetch_captcha_page_raises_unavailable() -> None:
+    captcha_html = (
+        "<html><body>To discuss automated access to Amazon data please contact "
+        "api-services-support@amazon.com</body></html>"
+    )
+    adapter, requests = _adapter(lambda _request: httpx.Response(200, text=captcha_html))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "upstream_unavailable"
+    assert len([r for r in requests if r.url.path == "/dp/B0EXAMPLE1"]) == 1
+
+
+async def test_fetch_404_maps_not_found() -> None:
+    adapter, _ = _adapter(lambda _request: httpx.Response(404, text="gone"))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.code == "not_found"
+
+
+async def test_fetch_robots_disallow_skips_page() -> None:
+    robots_disallow = "User-agent: *\nDisallow: /dp/\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=robots_disallow)
+        return httpx.Response(200, text=PRODUCT_HTML)
+
+    adapter, requests = _adapter(handler)
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "robots_blocked"
+    assert all(request.url.path != "/dp/B0EXAMPLE1" for request in requests)
+
+
+async def test_fetch_robots_failure_fails_open_with_warning() -> None:
+    adapter, requests = _adapter(
+        lambda request: (
+            httpx.Response(500, text="error")
+            if request.url.path == "/robots.txt"
+            else httpx.Response(200, text=PRODUCT_HTML)
+        )
+    )
+
+    snapshot = await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert snapshot.page_price == 29.99
+    assert any(request.url.path == "/dp/B0EXAMPLE1" for request in requests)
+
+
+async def test_fetch_other_upstream_status_maps_502() -> None:
+    adapter, _ = _adapter(lambda _request: httpx.Response(418, text="teapot"))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 502
+
+
+async def test_robots_cache_shared_between_adapters() -> None:
+    """进程级 robots 缓存：不同 adapter 实例共享同一次 robots.txt 抓取。"""
+    robots_cache = RobotsCache()
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_ALLOWED)
+        return httpx.Response(200, text=PRODUCT_HTML)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    first = AmazonPageAdapter(client, base_url="https://www.amazon.com", robots_cache=robots_cache)
+    second = AmazonPageAdapter(client, base_url="https://www.amazon.com", robots_cache=robots_cache)
+
+    await first.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+    await second.fetch(marketplace="amazon_us", asin="B0EXAMPLE2")
+
+    assert calls.count("/robots.txt") == 1
+
+
+async def test_fetch_429_retries_then_maps_rate_limited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _no_backoff(_attempt: int) -> None:
+        return None
+
+    monkeypatch.setattr("app.adapters.amazon_page._backoff", _no_backoff)
+    product_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal product_calls
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_ALLOWED)
+        product_calls += 1
+        return httpx.Response(429, text="slow down")
+
+    adapter, _ = _adapter(handler)
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.code == "upstream_rate_limited"
+    assert exc_info.value.upstream_status == 429
+    # 429 可重试：共 3 次请求（首次 + 2 次重试）。
+    assert product_calls == 3
+
+
+async def test_fetch_429_then_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _no_backoff(_attempt: int) -> None:
+        return None
+
+    monkeypatch.setattr("app.adapters.amazon_page._backoff", _no_backoff)
+    responses = [httpx.Response(429, text="slow down"), httpx.Response(200, text=PRODUCT_HTML)]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_ALLOWED)
+        return responses.pop(0)
+
+    adapter, _ = _adapter(handler)
+
+    snapshot = await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert snapshot.page_price == 29.99
+
+
+async def test_fetch_timeout_maps_504(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _no_backoff(_attempt: int) -> None:
+        return None
+
+    monkeypatch.setattr("app.adapters.amazon_page._backoff", _no_backoff)
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_ALLOWED)
+        attempts += 1
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    adapter, _ = _adapter(handler)
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 504
+    # 超时可重试：首次 + 2 次重试。
+    assert attempts == 3

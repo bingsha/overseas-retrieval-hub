@@ -44,7 +44,12 @@ def test_meta_reports_contract(client: TestClient) -> None:
     assert body["api_version"] == 1
     assert body["service_version"] == __version__
     endpoints = {endpoint["path"]: endpoint for endpoint in body["endpoints"]}
-    assert set(endpoints) == {"/v1/health", "/v1/oss/search", "/v1/scholar/search"}
+    assert set(endpoints) == {
+        "/v1/ecommerce/search",
+        "/v1/health",
+        "/v1/oss/search",
+        "/v1/scholar/search",
+    }
 
     oss_params = {param["name"]: param for param in endpoints["/v1/oss/search"]["params"]}
     assert set(oss_params) == {
@@ -67,6 +72,14 @@ def test_meta_reports_contract(client: TestClient) -> None:
     assert set(scholar_params) == {"provider", "query", "open_access_only", "limit"}
     assert scholar_params["provider"]["enum"] == sorted(SCHOLAR_PROVIDERS)
     assert scholar_params["query"]["required"] is True
+
+    ecommerce_params = {
+        param["name"]: param for param in endpoints["/v1/ecommerce/search"]["params"]
+    }
+    assert set(ecommerce_params) == {"provider", "marketplace", "asin", "refresh"}
+    assert ecommerce_params["provider"]["enum"] == ["amazon_page"]
+    assert ecommerce_params["marketplace"]["enum"] == ["amazon_us"]
+    assert ecommerce_params["asin"]["required"] is True
 
 
 def test_deprecated_path_gets_dates_headers(

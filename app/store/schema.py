@@ -1,8 +1,9 @@
 """SQLite schema definition and migration entry point.
 
-The database holds two concerns: a TTL response cache and the async job queue
-whose contract is shared with the future domestic compute-plane worker.
-Schema changes must bump ``SCHEMA_VERSION`` and ship a migration step here.
+The database holds three concerns: a TTL response cache, the async job queue
+whose contract is shared with the future domestic compute-plane worker, and the
+e-commerce snapshot history with its alert log. Schema changes must bump
+``SCHEMA_VERSION`` and ship a migration step here.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS cache_entries (
@@ -48,6 +49,50 @@ CREATE TABLE IF NOT EXISTS jobs (
     finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at);
+
+-- v2: 电商快照历史与告警日志。价格列可空：缺失即 NULL，不写哨兵值。
+CREATE TABLE IF NOT EXISTS ecommerce_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    marketplace TEXT NOT NULL,
+    asin TEXT NOT NULL,
+    title TEXT,
+    list_price REAL,
+    page_price REAL,
+    currency TEXT,
+    package_count INTEGER NOT NULL DEFAULT 1,
+    promo_type TEXT NOT NULL,
+    promo_text TEXT,
+    estimated_final_price REAL,
+    field_status TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_url TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ecommerce_snapshots_asin
+    ON ecommerce_snapshots(marketplace, asin, fetched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ecommerce_snapshots_fetched
+    ON ecommerce_snapshots(fetched_at);
+
+CREATE TABLE IF NOT EXISTS ecommerce_alert_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    marketplace TEXT NOT NULL,
+    asin TEXT NOT NULL,
+    alert_kind TEXT NOT NULL CHECK (alert_kind IN ('change', 'no_data')),
+    sent_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ecommerce_alert_log_lookup
+    ON ecommerce_alert_log(marketplace, asin, alert_kind, sent_at DESC);
+
+-- v3: 通知基线。只保存「上次成功告知用户」的快照，用于告警比较；
+-- 与快照历史解耦后，推送失败不会阻塞历史落库，也不会因历史推进而丢告警。
+CREATE TABLE IF NOT EXISTS ecommerce_notified_state (
+    marketplace TEXT NOT NULL,
+    asin TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (marketplace, asin)
+);
 """
 
 

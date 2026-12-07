@@ -11,6 +11,8 @@
 
 - `GET /v1/meta`：机器可读契约，返回 `api_version`、`service_version`、端点参数、
   条件必填说明与枚举取值。
+- `/v1/ecommerce/search`（Amazon US 公开页价格快照，当日缓存与熔断）与每日
+  watchlist 任务（快照留存 90 天、变更检测、飞书提醒与汇总），合并自 #5。
 - 弃用与退役机制：登记的路径自动附带 `Deprecation`（RFC 9745）与 `Sunset`（RFC 8594）
   响应头；退役路径返回 `426`、错误码 `endpoint_retired` 与 `upgrade_url`。
   当前登记表为空，机制已就绪。

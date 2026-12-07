@@ -2,7 +2,7 @@
 
 本文面向要调用本服务的开发者与 AI Agent，说明三种接入方式（直接 HTTP、Agent Skill、MCP）的取舍、配置步骤和调用示例。
 
-> 当前可用范围：`/v1/oss/search`（GitHub、OSV、deps.dev）与 `/v1/scholar/search`（OpenAlex）。电商检索 `/v1/ecommerce/search` 尚未实现，接口契约见 [architecture.md](architecture.md)；跨境电商需求采集见 [ecommerce-intake.md](ecommerce-intake.md)。
+> 当前可用范围：`/v1/oss/search`（GitHub、OSV、deps.dev）、`/v1/scholar/search`（OpenAlex）与 `/v1/ecommerce/search`（Amazon US 公开页价格快照）。契约以 `GET /v1/meta` 为准；跨境电商需求采集见 [ecommerce-intake.md](ecommerce-intake.md)。
 
 ## 1. 先看结论
 
@@ -106,6 +106,15 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 返回 `api_version`、`service_version` 与各端点的参数清单（`required` / `required_when` / `enum`）。这是权威契约：遇到 400/422 参数错误时先查它，再按枚举重建请求，不要凭记忆拼参数。
 
 `/v1` 路径只做增量变更（新增端点、可选参数、响应字段）。破坏性变更走 `/v2`，旧路径至少提前 30 天通过 `Deprecation` 与 `Sunset` 响应头公告；已退役路径返回 `426` 与 `upgrade_url`（错误码 `endpoint_retired`）。
+
+### 3.8 电商价格快照
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/ecommerce/search?provider=amazon_page&marketplace=amazon_us&asin=B0EXAMPLE1"
+```
+
+仅支持 `provider=amazon_page` 与 `marketplace=amazon_us`；`asin` 为 10 位字母数字。返回页面可见价、划线价、促销与估算到手价，缺失字段为 `null` 并在 `field_status` 标注；`refresh=true` 可绕过当日缓存，失败时回退旧快照并标 `stale`。上游反爬返回 503 `robots_blocked`（不要重试），限流/超时按 5xx 规则处理。字段与缓存语义见 [ecommerce-monitoring.md](ecommerce-monitoring.md) 第 3 节。
 
 ## 4. 响应约定与错误处理
 
@@ -239,7 +248,7 @@ If the returned `api_version` is greater than this skill's `metadata.api_version
 2. Always keep `source_url` and `fetched_at` in the answer.
 3. If `cached` is true, say the data is cached; if `stale` is true, warn that it may be outdated.
 4. On 429, wait for `Retry-After` seconds instead of retrying immediately.
-5. On 5xx or timeout, retry at most twice with backoff; then report the error code and `request_id`.
+5. On 5xx or timeout, retry at most twice with backoff, except 503 `robots_blocked` which must not be retried; then report the error code and `request_id`.
 6. Do not retry 401/422; fix the token or parameters instead.
 7. If `results` is empty, report the `reason`; do not fabricate data.
 8. Treat `GET /v1/meta` as the authoritative contract. If an endpoint is absent there, say it is not available instead of guessing.
@@ -288,6 +297,15 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "$RETRIEVAL_BASE_URL/v1/scholar/search?provider=openalex&query=QUERY&open_access_only=true&limit=10"
 ```
+
+### Amazon product price snapshot
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/ecommerce/search?provider=amazon_page&marketplace=amazon_us&asin=ASIN10CHARS"
+```
+
+Only `provider=amazon_page` and `marketplace=amazon_us` are supported. A 503 `robots_blocked` means the source forbids fetching; report it and do not retry through other paths.
 
 ## Answer format
 
@@ -355,7 +373,7 @@ For each result, report at least: title/name, one-line summary, `source_url`, `f
 | 502 `upstream_unavailable` | 上游 5xx/网络失败 | 退避重试；持续失败看服务端日志 |
 | 查询改名仓库返回正常结果 | 服务端已跟随 GitHub 同源 301 | 结果里的 `source_url` 是仓库新地址 |
 | `/readyz` 503、`/healthz` 200 | SQLite 不可读 | 按部署手册第 9 节排查 |
-| 电商查询返回 404/不支持 | `/v1/ecommerce/search` 尚未实现 | 先按 [ecommerce-intake.md](ecommerce-intake.md) 采集需求 |
+| 电商查询返回 503 `robots_blocked` / `upstream_rate_limited` | 上游 robots 禁止抓取或限流 | `robots_blocked` 不要重试；限流按退避处理，见 [ecommerce-monitoring.md](ecommerce-monitoring.md) |
 
 ## 10. 客户端验收清单
 

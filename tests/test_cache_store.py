@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from app.store.cache import CacheStore
-from app.store.schema import init_db
+from app.store.cache import CacheStore, ttl_seconds_for
+from app.store.schema import SCHEMA_VERSION, init_db
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -124,4 +124,26 @@ def test_init_db_is_idempotent_and_preserves_rows(tmp_path: Path) -> None:
     # schema 版本已落盘，重复启动不会重建表。
     with closing(sqlite3.connect(db_path)) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 1
+    assert version == SCHEMA_VERSION
+
+
+def test_ecommerce_namespace_ttl_expires_at_next_utc_midnight() -> None:
+    # 当日缓存：12:00 UTC 写入，次日 00:00:01 UTC 过期。
+    ttl = ttl_seconds_for("ecommerce:amazon_page", now=NOW)
+    expires_at = NOW + timedelta(seconds=ttl)
+
+    assert expires_at.date() == (NOW + timedelta(days=1)).date()
+    assert expires_at.time().hour == 0
+
+
+def test_ecommerce_namespace_ttl_always_positive() -> None:
+    # 23:59:59 UTC 写入时不允许出现 0 或负 TTL。
+    late = datetime(2026, 12, 7, 23, 59, 59, tzinfo=UTC)
+    ttl = ttl_seconds_for("ecommerce:amazon_page", now=late)
+
+    assert ttl >= 60
+
+
+def test_other_namespaces_keep_fixed_ttl() -> None:
+    assert ttl_seconds_for("oss:github:repository") == 600
+    assert ttl_seconds_for("scholar:openalex") == 86400

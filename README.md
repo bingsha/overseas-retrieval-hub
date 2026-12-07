@@ -2,7 +2,7 @@
 
 面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台已有的 1 核 1 GB 海外 VPS 上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
-> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询和 OpenAlex 学术检索；电商与其余学术数据源尚未实现。
+> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询、OpenAlex 学术检索、Amazon 公开页价格快照（当日缓存 + 当日熔断）和 watchlist 每日任务（快照留存 90 天、变更检测、飞书提醒与汇总）；其余学术数据源尚未实现。
 
 ## 建设原则
 
@@ -32,6 +32,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0`：查询已知漏洞；`version` 可省略以查询该包的全部漏洞。
 - `GET /v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0`：返回包版本元数据、许可证与直接/间接依赖；生态支持 `PYPI`、`NPM`、`GO`、`MAVEN`、`CARGO`、`NUGET`（大小写不敏感）。
 - `GET /v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true&limit=10`：检索 OpenAlex 学术作品，返回 DOI、出版年、作者与开放获取链接；`OPENALEX_MAILTO` 可加入 polite pool。
+- `GET /v1/ecommerce/search?marketplace=amazon_us&asin=B0EXAMPLE1`：按 ASIN 直采 Amazon 公开商品页价格快照，返回页面可见价、划线价、促销与估算到手价（字段见 [ecommerce-monitoring.md](docs/ecommerce-monitoring.md) 第 3 节）；缺失字段一律 `null` 并在 `field_status` 标注。当日缓存到 UTC 零点（`refresh=true` 可绕过，仍受限流约束，失败时回退旧快照并标 `stale`）；上游 503/验证码当日熔断该 ASIN（跨请求生效，次日恢复），有旧快照则标 `cached: true, stale: true` 返回，无则 503；429 与网络超时最多重试 2 次后返回 503 `upstream_rate_limited`；robots.txt disallow 的路径返回 503 `robots_blocked`。试运行仅内部使用，不对外提供原始页面内容。
 
 ```bash
 curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
@@ -54,6 +55,9 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 
 curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true"
+
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/ecommerce/search?marketplace=amazon_us&asin=B0EXAMPLE1"
 ```
 
 ### 缓存、限流与任务契约
@@ -63,6 +67,22 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 - 除 `/healthz` 外的端点默认限流 60 次/分钟（`RATE_LIMIT_PER_MINUTE`），超限返回 429 与 `Retry-After`；上游调用另有按 provider 的令牌桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`）。
 - `CACHE_ENABLED=false` 可关闭缓存，`0` 可关闭对应限流。
 - 同一个 SQLite 文件还保存 `jobs` 任务表，作为未来国内计算面 worker 的契约：幂等键、租约、重试次数与结果字段均已定义（见 [architecture.md](docs/architecture.md) 6.2 节）；worker 以拉取方式工作，不需要公网入站端口或独立域名。
+
+### 电商 watchlist 每日任务（M2）
+
+`python -m app.jobs.ecommerce_watchlist` 每天运行一次（cron / systemd timer），不做常驻循环，也不进入请求路径：
+
+- 读取 `WATCHLIST_PATH`（默认 `config/watchlists.yaml`，格式见 [watchlists.example.yaml](config/watchlists.example.yaml) 的 `ecommerce.items`）；`enabled: false` 时直接退出。
+- 逐 ASIN 采集并写入 `ecommerce_snapshots`（保留 90 天，超期自动清理）；与 API 共享当日缓存，同一 ASIN 当天不会重复直采上游。
+- 与上次成功告知的价格比较 `page_price` / `promo_type` / `promo_text`；有变化发飞书变更卡片。首次运行以当时快照为基线（旧数据以上一快照初始化）且不告警；每 ASIN 每 24 小时最多 1 条同类告警（变更与无数据分别去重）。
+- 采集失败发「无数据」卡片，不静默（上游不可用时回退的过期快照同样按失败处理，不写入历史）；最后发一张每日汇总卡片（商品、原价、促销、折后价、链接）。
+- 飞书地址只放 `.env` 的 `LARK_WEBHOOK_URL`；未配置时任务照常采集与落库，只跳过推送。告警发送失败时快照照常落库，但通知基线停在上次成功告知的价格，下次运行会重试该变更。
+- 退出码：`0` 全部采集且告警送达；`1` 有采集或告警失败；`2` watchlist 配置无法加载。便于 cron 监控。
+
+```cron
+# 每天 09:10（服务器本地时区）采集 watchlist 并推送汇总
+10 9 * * * cd /opt/overseas-retrieval-hub && . .venv/bin/activate && python -m app.jobs.ecommerce_watchlist
+```
 
 ### 版本与兼容
 

@@ -4,10 +4,12 @@ version = "0.2.0"
 description = "海外检索网关：为跨境电商、开源查询与学术研究提供统一、可缓存、可溯源的检索 API"
 requires-python = ">=3.12"
 dependencies = [
+    "beautifulsoup4>=4.12",
     "fastapi>=0.115",
     "httpx>=0.27",
     "pydantic>=2.7",
     "pydantic-settings>=2.4",
+    "pyyaml>=6.0",
     "uvicorn>=0.30",
 ]
 

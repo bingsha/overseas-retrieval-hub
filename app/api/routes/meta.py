@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends
 
 from app import __version__
 from app.api.deps import enforce_rate_limit, require_token
+from app.api.routes.ecommerce import SUPPORTED_MARKETPLACES
+from app.api.routes.ecommerce import SUPPORTED_PROVIDERS as ECOMMERCE_PROVIDERS
 from app.api.routes.oss import GITHUB_KINDS
 from app.api.routes.oss import SUPPORTED_PROVIDERS as OSS_PROVIDERS
 from app.api.routes.scholar import SUPPORTED_PROVIDERS as SCHOLAR_PROVIDERS
@@ -39,6 +41,13 @@ _SCHOLAR_PARAMS = [
     ParamSpec(name="limit"),
 ]
 
+_ECOMMERCE_PARAMS = [
+    ParamSpec(name="provider", enum=sorted(ECOMMERCE_PROVIDERS)),
+    ParamSpec(name="marketplace", enum=sorted(SUPPORTED_MARKETPLACES)),
+    ParamSpec(name="asin", required=True),
+    ParamSpec(name="refresh"),
+]
+
 
 @router.get(
     "/v1/meta",
@@ -54,5 +63,6 @@ async def api_meta() -> ApiMetaResponse:
             EndpointSpec(path="/v1/health"),
             EndpointSpec(path="/v1/oss/search", params=_OSS_PARAMS),
             EndpointSpec(path="/v1/scholar/search", params=_SCHOLAR_PARAMS),
+            EndpointSpec(path="/v1/ecommerce/search", params=_ECOMMERCE_PARAMS),
         ],
     )
