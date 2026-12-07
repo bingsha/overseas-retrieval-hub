@@ -25,6 +25,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /healthz`：公开探活，返回服务版本与 UTC 时间。
 - `GET /readyz`：公开就绪探针；额外检查 SQLite 可读，失败返回 503，部署与监控以它为准。
 - `GET /v1/health`：需携带 `Authorization: Bearer <RETRIEVAL_API_TOKEN>`；服务端未配置令牌时返回 503，不会放行任何请求。
+- `GET /v1/meta`：需鉴权，返回机器可读契约（`api_version`、`service_version`、端点参数与枚举）；客户端遇到 400/422 参数错误时应先查它再重试。
 - `GET /v1/oss/search?provider=github&repository=owner/name`：需鉴权，返回 GitHub 仓库元数据；配置 `GITHUB_TOKEN` 可提高配额。
 - `GET /v1/oss/search?provider=github&kind=releases&repository=owner/name&limit=10`：返回最近 Release（`limit` 取值 1–30）；没有 Release 时返回空列表和 `reason`。
 - `GET /v1/oss/search?provider=github&kind=code&repository=owner/name&commit_sha=<40位SHA>&path=README.md`：按完整 commit SHA 读取文件，返回 UTF-8 内容与含该 SHA 的永久链接。
@@ -33,6 +34,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true&limit=10`：检索 OpenAlex 学术作品，返回 DOI、出版年、作者与开放获取链接；`OPENALEX_MAILTO` 可加入 polite pool。
 
 ```bash
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/meta"
+
 curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=github&repository=fastapi/fastapi"
 
@@ -59,6 +63,14 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 - 除 `/healthz` 外的端点默认限流 60 次/分钟（`RATE_LIMIT_PER_MINUTE`），超限返回 429 与 `Retry-After`；上游调用另有按 provider 的令牌桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`）。
 - `CACHE_ENABLED=false` 可关闭缓存，`0` 可关闭对应限流。
 - 同一个 SQLite 文件还保存 `jobs` 任务表，作为未来国内计算面 worker 的契约：幂等键、租约、重试次数与结果字段均已定义（见 [architecture.md](docs/architecture.md) 6.2 节）；worker 以拉取方式工作，不需要公网入站端口或独立域名。
+
+### 版本与兼容
+
+- 发布版本以 annotated tag `vX.Y.Z` 为唯一真源；`pyproject.toml`、`app/__init__.py` 与 retrieval-hub skill 的 `metadata.version` 必须与 tag 一致，交付前用 `python .agents/scripts/check_version.py` 校验。
+- 发布顺序：变更先合并到 `main`，再在 `main` 上打 annotated tag 并推送；先打 tag 再 squash 合并会让 tag 指向分支 commit。
+- 服务契约版本由 `GET /v1/meta` 的 `api_version` 声明；`/v1` 路径只做增量变更（新增端点、可选参数、响应字段），破坏性变更走 `/v2` 并保留至少 30 天迁移窗口。
+- 废弃路径通过 `Deprecation`（RFC 9745）与 `Sunset`（RFC 8594）响应头声明；已退役路径返回 `426 endpoint_retired` 并携带 `upgrade_url`。
+- 变更记录见 [CHANGELOG.md](CHANGELOG.md)；破坏性变更必须同时出现在 CHANGELOG 与 GitHub Release。
 
 ## VPS 试运行
 
@@ -101,6 +113,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ## 文档导航
 
+- [版本变更记录](CHANGELOG.md)
 - [架构与资源约束](docs/architecture.md)
 - [部署形态与演进路线](docs/deployment.md)
 - [VPS 部署操作手册](docs/deploy-guide.md)
@@ -135,11 +148,12 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ├─ config/                   # 数据源和 watchlist 样例
 ├─ deploy/                   # Caddyfile 与 systemd 部署样例
 ├─ docs/                     # 架构、数据源、成本和路线图
+├─ CHANGELOG.md              # 版本变更记录（真源是 annotated tag）
 ├─ evals/                    # 电商、开源、学术评测样例
 ├─ tests/                    # 应用测试与 skill 规范、覆盖率门禁单测
 ├─ .agents/
 │  ├─ skills/                # 15 个流程与规则资产 skill，按需加载
-│  └─ scripts/               # secret_scan.py、coverage_gate.py
+│  └─ scripts/               # secret_scan.py、coverage_gate.py、check_version.py
 ├─ .github/workflows/        # CI：lint、测试、覆盖率门禁与 gitleaks 扫描
 ├─ pyproject.toml            # ruff / pytest / coverage 配置
 ├─ requirements-dev.txt      # 开发期依赖
@@ -168,6 +182,7 @@ python -m pytest
 ruff check . && ruff format --check .
 python -m pytest --cov=app --cov-report=xml:coverage.xml
 python .agents/scripts/coverage_gate.py --coverage coverage.xml
+python .agents/scripts/check_version.py          # 校验 pyproject/app/skill 版本一致
 python -m pytest tests/test_skills_format.py     # 校验 skill 是否仍符合规范
 ```
 

@@ -12,6 +12,8 @@ class ErrorDetail(BaseModel):
     message: str
     request_id: str | None = None
     upstream_status: int | None = None
+    # 426 endpoint_retired 时给出替代端点，其他错误为 null。
+    upgrade_url: str | None = None
 
 
 class ErrorEnvelope(BaseModel):

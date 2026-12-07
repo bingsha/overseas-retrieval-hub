@@ -96,6 +96,17 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 
 `limit` 取值 1–50；DOI 归一为小写裸 DOI 并按 DOI 去重；只有开放获取且为 http(s) 的链接才写入 `open_access_url`。
 
+### 3.7 契约元信息
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/meta"
+```
+
+返回 `api_version`、`service_version` 与各端点的参数清单（`required` / `required_when` / `enum`）。这是权威契约：遇到 400/422 参数错误时先查它，再按枚举重建请求，不要凭记忆拼参数。
+
+`/v1` 路径只做增量变更（新增端点、可选参数、响应字段）。破坏性变更走 `/v2`，旧路径至少提前 30 天通过 `Deprecation` 与 `Sunset` 响应头公告；已退役路径返回 `426` 与 `upgrade_url`（错误码 `endpoint_retired`）。
+
 ## 4. 响应约定与错误处理
 
 ### 4.1 缓存语义
@@ -126,6 +137,7 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 |---|---|---|
 | 401 | `unauthorized` | 检查 token；不要重试 |
 | 422 | `invalid_request` | 修参数；不要重试 |
+| 426 | `endpoint_retired` | 按错误里的 `upgrade_url` 切换新路径；不要重试 |
 | 429 | `rate_limited` | 按 `Retry-After` 等待；不要立刻重试 |
 | 502 | `upstream_unavailable` / `parse_failed` | 可退避重试最多 2 次；持续失败报上游异常 |
 | 503 | `upstream_rate_limited` / `server_misconfigured` | 限流可退避；`server_misconfigured` 需运维处理 |
@@ -179,14 +191,24 @@ Skill 是一份 Markdown 指令，不新增进程、不新增依赖；Agent 通�
 
 同时把 `RETRIEVAL_BASE_URL` 与 `RETRIEVAL_API_TOKEN` 配到该 Agent 运行环境的变量里，**不要写进 SKILL.md**。
 
-### 6.2 SKILL.md 模板
+### 6.2 获取指定版本的 SKILL.md
 
-把下面内容保存为 `SKILL.md`，按实际域名改一处即可：
+从 release tag 下载，不要手工复制多份副本（各副本会版本漂移）：
+
+```bash
+curl -fsSL -o SKILL.md \
+  "https://raw.githubusercontent.com/bingsha/overseas-retrieval-hub/v0.2.0/.agents/skills/retrieval-hub/SKILL.md"
+```
+
+升级时把 URL 中的 tag 换成新版本并重新下载；下载后用 frontmatter 里的 `metadata.version` 与 `metadata.api_version` 核对。下方镜像仅作离线参考，差异以仓库 tag 内容为准：
 
 ```markdown
 ---
 name: retrieval-hub
 description: Query the overseas retrieval gateway for GitHub repos, releases, commit files, OSV vulnerabilities, deps.dev package metadata and OpenAlex scholarly works. Use when the user asks about open-source project metadata, dependency vulnerabilities, package licenses/dependencies, or academic papers that need source URLs and fetch timestamps.
+metadata:
+  version: 0.2.0
+  api_version: 1
 ---
 
 # Overseas Retrieval Hub
@@ -200,6 +222,16 @@ Use the deployed HTTP API as the source of truth. Never invent results when the 
 - Never print the token, put it in a URL, or write it into a file.
 - If either variable is missing, stop and ask the user to configure it.
 
+## Contract check
+
+`GET /v1/meta` is the authoritative contract: it lists current endpoints, parameters and enums. Fetch it whenever you need to confirm what exists:
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" "$RETRIEVAL_BASE_URL/v1/meta"
+```
+
+If the returned `api_version` is greater than this skill's `metadata.api_version`, tell the user to reinstall the skill from a newer `vX.Y.Z` tag before continuing.
+
 ## Rules
 
 1. Every `/v1/*` request sends the token with curl's `--oauth2-bearer` flag (the API expects a bearer credential).
@@ -209,7 +241,8 @@ Use the deployed HTTP API as the source of truth. Never invent results when the 
 5. On 5xx or timeout, retry at most twice with backoff; then report the error code and `request_id`.
 6. Do not retry 401/422; fix the token or parameters instead.
 7. If `results` is empty, report the `reason`; do not fabricate data.
-8. `/v1/ecommerce/search` is not implemented yet. Say so instead of guessing.
+8. Treat `GET /v1/meta` as the authoritative contract. If an endpoint is absent there, say it is not available instead of guessing.
+9. On 400/422 caused by an unknown parameter, fetch `/v1/meta` and rebuild the request from its parameter names and enums; never retry the same hard-coded URL.
 
 ## Endpoints
 
@@ -327,8 +360,10 @@ For each result, report at least: title/name, one-line summary, `source_url`, `f
 
 - [ ] `/readyz` 返回 200
 - [ ] `/v1/health` 带 token 返回 200
+- [ ] `/v1/meta` 返回的 `api_version` 与 skill 的 `metadata.api_version` 一致
 - [ ] 六个查询场景至少各成功一次（仓库、Release、代码、OSV、deps.dev、OpenAlex）
 - [ ] 重复请求能看到 `cached=true`，且 `fetched_at` 不变
 - [ ] 429 能按 `Retry-After` 等待，不立即重试
 - [ ] 回答/展示保留 `source_url` 与 `fetched_at`
 - [ ] token 没有出现在代码、日志或对话输出中
+- [ ] skill 副本来自 `vX.Y.Z` tag，且 `metadata.version` 与下载用的 tag 一致

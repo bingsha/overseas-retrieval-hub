@@ -237,18 +237,20 @@ systemctl is-enabled cron && crontab -l
 
 **日志**：服务日志走 journald，编辑 `/etc/systemd/journald.conf` 设 `SystemMaxUse=200M` 后 `sudo systemctl restart systemd-journald`。uvicorn 访问日志已在单元文件里用 `--no-access-log` 关闭，只保留 `app.access` 的结构化 JSON（含 `request_id`、`duration_ms`）；Caddy 访问日志按 10MiB×5 轮转。
 
-**升级流程**：
+**升级流程**（tag 固定，不用浮动的 `main`）：
 
 ```bash
 cd /home/ubuntu/overseas-retrieval-hub
-git pull
+git fetch --tags
+git checkout vX.Y.Z          # 换成 CHANGELOG 中确认过的发布 tag
 .venv/bin/pip install -e .
 sudo systemctl restart overseas-retrieval-hub
 for i in $(seq 1 60); do curl -fsS https://api.<你的域名>/readyz >/dev/null && break; sleep 1; done
 curl -fsS https://api.<你的域名>/readyz && echo OK
+curl -fsS https://api.<你的域名>/healthz   # version 应等于 tag 去掉 v 前缀
 ```
 
-数据库 schema 迁移在启动时自动执行且幂等（`PRAGMA user_version` 控制），升级无需手工改库。回滚：`git checkout <上一个tag或commit>` 后重复安装与重启。
+版本号的唯一真源是 annotated tag；`git checkout main` 只用于临时排查，不作为部署状态。回滚：`git checkout v<上一版本>` 后重复安装与重启。数据库 schema 迁移在启动时自动执行且幂等（`PRAGMA user_version` 控制），升级无需手工改库。
 
 ## 9. 故障排查
 

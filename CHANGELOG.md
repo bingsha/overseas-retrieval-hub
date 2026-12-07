@@ -1,0 +1,37 @@
+# Changelog
+
+本文件记录对调用方可见的服务契约与 skill 制品变更。版本号的唯一真源是 git annotated tag
+`vX.Y.Z`；CHANGELOG 标题只跟随 tag，不决定版本。
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- `GET /v1/meta`：机器可读契约，返回 `api_version`、`service_version`、端点参数、
+  条件必填说明与枚举取值。
+- 弃用与退役机制：登记的路径自动附带 `Deprecation`（RFC 9745）与 `Sunset`（RFC 8594）
+  响应头；退役路径返回 `426`、错误码 `endpoint_retired` 与 `upgrade_url`。
+  当前登记表为空，机制已就绪。
+- `.agents/scripts/check_version.py`：校验 pyproject、`app.__version__` 与 skill
+  `metadata.version` 一致；发布时可用 `--tag vX.Y.Z` 追加校验 git tag。
+- skill frontmatter 新增 `metadata.version` 与 `metadata.api_version`，离线也能回答
+  当前副本版本与所需契约版本。
+
+### Changed
+
+- retrieval-hub skill 规则 8 改为以 `/v1/meta` 为权威契约，不再硬编码端点实现状态；
+  新增规则 9：400/422 参数错误时先查 meta 再重试。
+
+### Docs
+
+- README、client-guide、architecture、deploy-guide 同步契约端点、版本策略与
+  tag 固定升级流程。
+
+## [0.1.0] - 2026-12-07
+
+### Added
+
+- 首个受管基线：`/v1/oss/search`（GitHub、OSV、deps.dev）、`/v1/scholar/search`
+  （OpenAlex）与 `/v1/health`，含 SQLite TTL 缓存、调用方与上游限流、任务队列契约。

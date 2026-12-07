@@ -17,6 +17,7 @@ class ErrorCode(StrEnum):
     UPSTREAM_UNAVAILABLE = "upstream_unavailable"
     PARSE_FAILED = "parse_failed"
     CACHE_ERROR = "cache_error"
+    ENDPOINT_RETIRED = "endpoint_retired"
 
 
 class ApiError(Exception):

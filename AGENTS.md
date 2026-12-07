@@ -71,7 +71,7 @@
 3. 先写 `tests/` 的失败用例：正常路径、上游失败、字段缺失三条。
 4. 实现分三层：路由 → 服务层 → 适配器；上游细节不得漏进路由。
 5. 跑 `python -m pytest`、`ruff check .`、`ruff format --check .`。
-6. 同步 `README.md` 端点表与对应 `docs/` 章节。
+6. 同步 `README.md` 端点表、`GET /v1/meta` 的端点清单与 `CHANGELOG.md`，以及对应 `docs/` 章节。
 7. 提交：`feat(<scope>): <summary>`。
 
 ### 4.2 修一个检索结果错误
@@ -104,12 +104,13 @@
 
 按需：`systematic-debugging`、`requesting-code-review`、`receiving-code-review`、`executing-plans`、`dispatching-parallel-agents`、`subagent-driven-development`、`finishing-a-development-branch`、`python-standards`、`security-check`、`code-review-dimensions`。
 
-约束：skill 是流程，不是百科；单个 `SKILL.md` 超过 500 行必须拆到 `references/`。
+约束：skill 是流程，不是百科；单个 `SKILL.md` 超过 500 行必须拆到 `references/`。技能副本必须来自 `vX.Y.Z` annotated tag 并保留 frontmatter `metadata.version`；无版本号的副本视为脏副本，按 copy-paste distribution 处理。
 
 ## 7. 交付前验证（缺一不可）
 
 - [ ] `python -m pytest` 通过，或明确说明为何跳过
 - [ ] `ruff check .` 与 `ruff format --check .` 通过
 - [ ] 本轮改动行覆盖率 ≥ 80%：先 `python -m pytest --cov=app --cov-report=xml:coverage.xml`，再 `python .agents/scripts/coverage_gate.py --coverage coverage.xml`
+- [ ] `python .agents/scripts/check_version.py` 通过（发布时加 `--tag vX.Y.Z` 追加校验 tag）
 - [ ] `git status` 只含预期文件
 - [ ] 需要发到远端的正文已过 `python .agents/scripts/secret_scan.py <file>`
