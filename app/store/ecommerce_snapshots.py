@@ -185,6 +185,39 @@ class SnapshotStore:
             )
             conn.commit()
 
+    def record_change_delivery(
+        self,
+        snapshot: EcommerceSnapshot,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        """Record a delivered change alert and advance the notified baseline atomically.
+
+        两次写入放在同一事务里：要么都生效，要么都不生效，避免出现
+        「告警已送达但基线未推进」导致次日重复告警。
+        """
+        sent_at = now or datetime.now(UTC)
+        with connect(self._db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO ecommerce_alert_log (marketplace, asin, alert_kind, sent_at) "
+                "VALUES (?, ?, 'change', ?)",
+                (snapshot.marketplace, snapshot.asin, _format(sent_at)),
+            )
+            conn.execute(
+                "INSERT INTO ecommerce_notified_state (marketplace, asin, payload, updated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(marketplace, asin) DO UPDATE SET "
+                "payload = excluded.payload, updated_at = excluded.updated_at",
+                (
+                    snapshot.marketplace,
+                    snapshot.asin,
+                    snapshot.model_dump_json(),
+                    _format(sent_at),
+                ),
+            )
+            conn.commit()
+
 
 def _to_snapshot(row: Row) -> EcommerceSnapshot:
     return EcommerceSnapshot(

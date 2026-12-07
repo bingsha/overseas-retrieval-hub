@@ -155,3 +155,12 @@ def test_notified_state_is_scoped_to_asin(store: SnapshotStore) -> None:
     store.set_notified(snapshot(asin="B0OTHER001", page_price=9.99), now=NOW)
 
     assert store.get_notified("amazon_us", ASIN) is None
+
+
+def test_record_change_delivery_advances_state_and_log(store: SnapshotStore) -> None:
+    store.record_change_delivery(snapshot(page_price=24.99), now=NOW)
+
+    notified = store.get_notified("amazon_us", ASIN)
+    assert notified is not None
+    assert notified.page_price == 24.99
+    assert store.has_alert_since("amazon_us", ASIN, "change", since=NOW - timedelta(hours=1))

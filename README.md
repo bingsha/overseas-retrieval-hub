@@ -70,7 +70,7 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 
 - 读取 `WATCHLIST_PATH`（默认 `config/watchlists.yaml`，格式见 [watchlists.example.yaml](config/watchlists.example.yaml) 的 `ecommerce.items`）；`enabled: false` 时直接退出。
 - 逐 ASIN 采集并写入 `ecommerce_snapshots`（保留 90 天，超期自动清理）；与 API 共享当日缓存，同一 ASIN 当天不会重复直采上游。
-- 与上一快照比较 `page_price` / `promo_type` / `promo_text`；有变化发飞书变更卡片。首日只建基线不告警；每 ASIN 每 24 小时最多 1 条同类告警（变更与无数据分别去重）。
+- 与上次成功告知的价格比较 `page_price` / `promo_type` / `promo_text`；有变化发飞书变更卡片。首次运行以当时快照为基线（旧数据以上一快照初始化）且不告警；每 ASIN 每 24 小时最多 1 条同类告警（变更与无数据分别去重）。
 - 采集失败发「无数据」卡片，不静默（上游不可用时回退的过期快照同样按失败处理，不写入历史）；最后发一张每日汇总卡片（商品、原价、促销、折后价、链接）。
 - 飞书地址只放 `.env` 的 `LARK_WEBHOOK_URL`；未配置时任务照常采集与落库，只跳过推送。告警发送失败时快照照常落库，但通知基线停在上次成功告知的价格，下次运行会重试该变更。
 - 退出码：`0` 全部采集且告警送达；`1` 有采集或告警失败；`2` watchlist 配置无法加载。便于 cron 监控。

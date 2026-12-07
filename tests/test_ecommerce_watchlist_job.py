@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -194,6 +195,15 @@ async def test_upstream_failure_sends_no_data_alert_and_other_items_continue(
     titles = webhook.titles()
     assert any("采集失败" in title for title in titles)
     assert any("每日价格汇总" in title for title in titles)
+    summary = next(
+        card
+        for card in webhook.cards
+        if "每日价格汇总" in card["card"]["header"]["title"]["content"]
+    )
+    summary_text = summary["card"]["elements"][0]["text"]["content"]
+    # 失败项在汇总中占位，避免被误读为已移出 watchlist。
+    assert "B0MISSING1" in summary_text
+    assert "无数据" in summary_text
 
 
 async def test_no_data_alert_is_deduped_within_24_hours(tmp_path: Path) -> None:
@@ -485,3 +495,74 @@ def test_main_returns_0_when_configured_without_items(
         assert main() == 0
     finally:
         get_settings.cache_clear()
+
+
+async def test_successful_alert_dedups_same_day_second_change(tmp_path: Path) -> None:
+    """24h 窗口内再次变价：不发第二条变更卡，但快照照常落库。"""
+    webhook = WebhookRecorder()
+    amazon = AmazonStub(price_map={ASIN: 19.99})
+    service, store, notifier, watchlists = build_stack(tmp_path, amazon, webhook)
+    store.set_notified(existing_snapshot(page_price=29.99, fetched_at=NOW - timedelta(days=1)))
+    store.record_alert("amazon_us", ASIN, "change", now=NOW - timedelta(hours=1))
+
+    result = await run_watchlist(
+        service=service,
+        store=store,
+        notifier=notifier,
+        watchlists=watchlists,
+        now=NOW,
+    )
+
+    assert result.changes == 0
+    assert not any("价格变更" in title for title in webhook.titles())
+    assert store.latest_per_asin(since=NOW - timedelta(days=365))[0].page_price == 19.99
+
+
+async def test_summary_send_failure_counts_alert_failure(tmp_path: Path) -> None:
+    webhook = WebhookRecorder()
+    service, store, _, watchlists = build_stack(tmp_path, AmazonStub(), webhook)
+
+    result = await run_watchlist(
+        service=service,
+        store=store,
+        notifier=_TitleFailingNotifier("每日价格汇总"),
+        watchlists=watchlists,
+        now=NOW,
+    )
+
+    assert result.captured == 1
+    assert result.alert_failures == 1
+
+
+async def test_store_error_isolation_keeps_other_asins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad_asin = "B0BAD00001"
+    webhook = WebhookRecorder()
+    service, store, notifier, watchlists = build_stack(
+        tmp_path,
+        AmazonStub(price_map={bad_asin: 9.99, ASIN: 29.99}),
+        webhook,
+        asins=[bad_asin, ASIN],
+    )
+    real_save = store.save
+
+    def flaky_save(snapshot: EcommerceSnapshot) -> None:
+        if snapshot.asin == bad_asin:
+            raise sqlite3.OperationalError("database is locked")
+        real_save(snapshot)
+
+    monkeypatch.setattr(store, "save", flaky_save)
+
+    result = await run_watchlist(
+        service=service,
+        store=store,
+        notifier=notifier,
+        watchlists=watchlists,
+        now=NOW,
+    )
+
+    assert result.failed == 1
+    assert result.captured == 1
+    remaining = store.latest_per_asin(since=NOW - timedelta(days=365))
+    assert [item.asin for item in remaining] == [ASIN]

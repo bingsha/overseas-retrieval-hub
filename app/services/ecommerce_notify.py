@@ -46,8 +46,14 @@ def build_no_data_card(marketplace: str, asin: str, error: str) -> dict:
     return _card(title=f"采集失败 · {asin}", template=_CARD_HEADER_RED, content=content)
 
 
-def build_daily_summary_card(snapshots: list[EcommerceSnapshot], *, day: date) -> dict:
-    if not snapshots:
+def build_daily_summary_card(
+    snapshots: list[EcommerceSnapshot],
+    *,
+    day: date,
+    failures: list[tuple[str, str]] | None = None,
+) -> dict:
+    failure_rows = failures or []
+    if not snapshots and not failure_rows:
         return _card(
             title=f"每日价格汇总 · {day.isoformat()}",
             template=_CARD_HEADER_GREY,
@@ -65,6 +71,10 @@ def build_daily_summary_card(snapshots: list[EcommerceSnapshot], *, day: date) -
             f"{_money(snapshot.estimated_final_price or snapshot.page_price, snapshot.currency)} | "
             f"[链接]({snapshot.source_url})"
         )
+    for asin, reason in failure_rows:
+        if len(reason) > 30:
+            reason = reason[:27] + "..."
+        lines.append(f"{asin} | - | 无数据（{reason}） | - | -")
     return _card(
         title=f"每日价格汇总 · {day.isoformat()}",
         template=_CARD_HEADER_BLUE,

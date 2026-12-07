@@ -123,3 +123,27 @@ def test_summary_card_for_empty_day() -> None:
     card = build_daily_summary_card([], day=date(2026, 12, 7))
 
     assert "无数据" in _content(card)
+
+
+def test_summary_card_includes_failed_items() -> None:
+    card = build_daily_summary_card(
+        [snapshot(asin="B0EXAMPLE1", page_price=29.99)],
+        day=date(2026, 12, 7),
+        failures=[("B0MISSING1", "upstream 503")],
+    )
+    content = _content(card)
+
+    assert "B0MISSING1" in content
+    assert "无数据" in content
+    assert "upstream 503" in content
+    assert "Example Widget" in content
+
+
+def test_summary_card_with_only_failures() -> None:
+    card = build_daily_summary_card(
+        [], day=date(2026, 12, 7), failures=[("B0MISSING1", "empty snapshot")]
+    )
+    content = _content(card)
+
+    assert "B0MISSING1" in content
+    assert "无数据" in content
