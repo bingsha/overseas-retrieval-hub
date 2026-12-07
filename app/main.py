@@ -18,6 +18,7 @@ from starlette.responses import Response
 
 from app import __version__
 from app.adapters.amazon_page import RobotsCache
+from app.api.deprecation import DeprecationMiddleware
 from app.api.router import api_router
 from app.config import Settings, get_settings
 from app.errors import ApiError, ErrorCode
@@ -136,6 +137,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = resolved
+    # 先加弃用中间件、后加请求上下文：后者必须留在最外层，
+    # 这样 426 提前返回时也能拿到 request_id 并写访问日志。
+    app.add_middleware(DeprecationMiddleware)
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(ApiError, _api_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, _validation_error_handler)  # type: ignore[arg-type]

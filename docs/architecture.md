@@ -50,7 +50,7 @@ SearXNG 仅监听内网或本机，不直接暴露公网。Embedding、LLM、重
 | `/v1/fetch` | 抓取并清洗白名单或经鉴权请求的网页 | 正文、元数据、canonical URL、获取时间 |
 | `/v1/rag/query` | 查询已归档的白名单内容 | 相关 chunk、来源、位置及版本 |
 
-上表中 `/v1/oss/search` 已实现 GitHub 仓库查询（`provider=github&repository=owner/name`）、Release 列表（`kind=releases`）、按 commit SHA 的代码文件读取（`kind=code`）、OSV 漏洞查询（`provider=osv&ecosystem=...&package=...&version=...`）与 deps.dev 包查询（`provider=deps.dev&ecosystem=...&package=...&version=...`）；`/v1/scholar/search` 已实现 OpenAlex 检索（`provider=openalex&query=...`）。其余垂直检索接口尚未实现。实现时应先写请求/响应 schema 和错误约定，再逐个接入数据源。当前已提供基础骨架：`GET /healthz`（公开探活）、`GET /readyz`（公开就绪探针，检查 SQLite 可读）与 `GET /v1/health`（需 Bearer 鉴权）；错误统一返回 `{"error": {"code", "message", "request_id", "upstream_status"}}`，不直接透传上游错误。
+上表中 `/v1/oss/search` 已实现 GitHub 仓库查询（`provider=github&repository=owner/name`）、Release 列表（`kind=releases`）、按 commit SHA 的代码文件读取（`kind=code`）、OSV 漏洞查询（`provider=osv&ecosystem=...&package=...&version=...`）与 deps.dev 包查询（`provider=deps.dev&ecosystem=...&package=...&version=...`）；`/v1/scholar/search` 已实现 OpenAlex 检索（`provider=openalex&query=...`）；`/v1/ecommerce/search` 已实现 Amazon US 公开页价格快照（`provider=amazon_page&marketplace=amazon_us&asin=...`，当日缓存与熔断）。`/v1/web/search`、`/v1/fetch` 与 `/v1/rag/query` 尚未实现。实现时应先写请求/响应 schema 和错误约定，再逐个接入数据源。当前已提供基础骨架：`GET /healthz`（公开探活）、`GET /readyz`（公开就绪探针，检查 SQLite 可读）、`GET /v1/health`（需 Bearer 鉴权）与 `GET /v1/meta`（机器可读契约）；错误统一返回 `{"error": {"code", "message", "request_id", "upstream_status", "upgrade_url"}}`，不直接透传上游错误。
 
 OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached` 与 `metadata`；仓库结果另有 `full_name`、`default_branch` 等字段，Release 结果给出 `tag_name`、`published_at` 与正文，代码结果给出 `repository`、`commit_sha`、`path`、UTF-8 `content` 与永久链接，OSV 结果给出 `vulnerabilities`（含 `id`、`url`、`aliases` 与按查询包过滤的 `fixed_versions`），deps.dev 结果给出 `published_at`、`is_default`、`licenses` 与 `dependencies`。学术结果给出 OpenAlex `id`、`doi`（归一为小写裸 DOI）、`publication_year`、`authors`、`open_access_url` 与 `is_open_access`，并按 DOI 去重；只有标记为开放获取且为 http(s) 的链接才会写入 `open_access_url`。信封同时给出 `sources`、`degraded`、`partial` 与空结果时的 `reason`，便于后续多源降级。
 
@@ -74,6 +74,19 @@ OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached`
 `fetched_at` 表示上游数据被本次系统获取的时间，不等于上游业务数据的产生时间。电商结果还应单独保留 `captured_at`；开源代码引用应保留 `commit_sha`；学术预印本应保留版本号。
 
 错误响应需要区分参数错误、鉴权失败、上游限流、上游不可用、解析失败和缓存命中失败，不能把空结果统一解释为“没有数据”。
+
+### 契约版本与弃用
+
+`/v1` 是冻结的契约前缀：同一路径下只允许新增端点、新增可选参数与新增响应字段；参数改名、字段语义变化和字段删除属于破坏性变更，必须开 `/v2` 双写并保留至少 30 天迁移窗口。
+
+`GET /v1/meta` 是机器可读契约：返回 `api_version`、`service_version`、各端点的参数名、必填条件与枚举取值。客户端和 Agent skill 收到 400/422 时应先查该端点，不允许凭记忆拼 URL。`api_version` 只在客户端需要感知的变更（S2 弃用/语义变化、S3）时递增，纯增量（S1）不递增；meta 声明参数名、条件必填与封闭枚举，未声明枚举的参数以服务端 400 提示为准。
+
+弃用与退役由两个机制承载：
+
+- 登记在进程内弃用表的路径，响应带 `Deprecation`（RFC 9745，值为 `@unix` 时间戳）与 `Sunset`（RFC 8594，HTTP-date）头；
+- 退役路径在进入路由前返回 `426 Upgrade Required`，错误码 `endpoint_retired`，并携带 `upgrade_url` 与 `Link: <upgrade_url>; rel="successor-version"`。退役判断位于鉴权之前：token 已失效的老客户端也能拿到升级指引；426 用于契约退役而非 HTTP 协议升级，因此不发送 `Upgrade` 头。
+
+变更分级：S1（新增端点/字段/可选参数）直接上 `/v1`；S2（参数或字段语义变化）进入弃用表并公告；S3（删除或改结构）走 `/v2`。S2/S3 必须同时更新 `CHANGELOG.md` 与 GitHub Release。
 
 ## 4. 数据流
 
