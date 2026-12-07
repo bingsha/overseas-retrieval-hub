@@ -21,7 +21,7 @@
 2. GitHub 仓库查询，以及 Release 列表和按 commit SHA 的代码文件读取；Issue、代码关键词搜索按需后续增加；
 3. OSV 与 deps.dev 查询；
 4. OpenAlex 查询（已实现）；Crossref、Semantic Scholar 和 arXiv 按字段缺口后续增加；
-5. 一个电商数据源及一个小型 watchlist；
+5. 一个电商数据源及一个小型 watchlist（需求采集模板见 [ecommerce-intake.md](ecommerce-intake.md)）；
 6. SQLite 缓存、上游速率限制和统一错误模型（已实现：分级 TTL、stale 回退、调用方 429、上游令牌桶与任务队列契约）。
 
 验收重点：
@@ -60,6 +60,8 @@
 - 学术元数据、摘要及合法开放全文。
 
 实现增量同步、正文切块、FTS5、来源/时间排序和 `/v1/rag/query`。
+
+开工前先评估 systemd `MemoryMax`：当前 300M 对稳态足够，但正文提取峰值可能高一个数量级，且触发即被 kill。建议先提到 450M（整机 1 GB 仍有 >400 MiB 余量），或把正文提取拆成独立进程/服务并单独限额。
 
 验收重点：
 

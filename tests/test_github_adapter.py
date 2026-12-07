@@ -175,6 +175,80 @@ async def test_get_repository_maps_timeout(monkeypatch) -> None:
     assert error.value.code is ErrorCode.UPSTREAM_UNAVAILABLE
 
 
+async def test_get_repository_follows_same_host_redirect() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.path == "/repos/tiangolo/typer":
+            return httpx.Response(
+                301,
+                headers={"location": "https://api.github.com/repositories/229937405"},
+            )
+        assert request.url.path == "/repositories/229937405"
+        return httpx.Response(200, json=GITHUB_REPO)
+
+    adapter, client = make_adapter(handler)
+    async with client:
+        result = await adapter.get_repository("tiangolo/typer")
+
+    assert seen == [
+        "https://api.github.com/repos/tiangolo/typer",
+        "https://api.github.com/repositories/229937405",
+    ]
+    assert result.full_name == "fastapi/fastapi"
+
+
+async def test_get_repository_rejects_cross_host_redirect() -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            301,
+            headers={"location": "https://evil.example.com/repositories/1"},
+        )
+
+    adapter, client = make_adapter(handler)
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_repository("tiangolo/typer")
+
+    assert calls == 1
+    assert error.value.status_code == 502
+    assert error.value.code is ErrorCode.UPSTREAM_UNAVAILABLE
+    assert "redirect" in error.value.message.lower()
+    assert error.value.upstream_status == 301
+
+
+async def test_get_repository_rejects_redirect_with_invalid_port() -> None:
+    adapter, client = make_adapter(
+        lambda _request: httpx.Response(
+            301,
+            headers={"location": "https://api.github.com:not-a-port/repositories/1"},
+        )
+    )
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_repository("tiangolo/typer")
+
+    assert error.value.status_code == 502
+    assert error.value.code is ErrorCode.UPSTREAM_UNAVAILABLE
+
+
+async def test_get_repository_rejects_redirect_without_location() -> None:
+    adapter, client = make_adapter(lambda _request: httpx.Response(301))
+    async with client:
+        with pytest.raises(ApiError) as error:
+            await adapter.get_repository("tiangolo/typer")
+
+    assert error.value.status_code == 502
+    assert error.value.code is ErrorCode.UPSTREAM_UNAVAILABLE
+    assert "Location" in error.value.message
+    assert error.value.upstream_status == 301
+
+
 async def test_get_repository_rejects_non_json_response() -> None:
     adapter, client = make_adapter(
         lambda _request: httpx.Response(200, text="<html>nope</html>"),
