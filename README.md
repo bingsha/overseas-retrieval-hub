@@ -25,6 +25,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /healthz`：公开探活，返回服务版本与 UTC 时间。
 - `GET /readyz`：公开就绪探针；额外检查 SQLite 可读，失败返回 503，部署与监控以它为准。
 - `GET /v1/health`：需携带 `Authorization: Bearer <RETRIEVAL_API_TOKEN>`；服务端未配置令牌时返回 503，不会放行任何请求。
+- `GET /v1/meta`：需鉴权，返回机器可读契约（`api_version`、`service_version`、端点参数与枚举）；客户端遇到 400/422 参数错误时应先查它再重试。
 - `GET /v1/oss/search?provider=github&repository=owner/name`：需鉴权，返回 GitHub 仓库元数据；配置 `GITHUB_TOKEN` 可提高配额。
 - `GET /v1/oss/search?provider=github&kind=releases&repository=owner/name&limit=10`：返回最近 Release（`limit` 取值 1–30）；没有 Release 时返回空列表和 `reason`。
 - `GET /v1/oss/search?provider=github&kind=code&repository=owner/name&commit_sha=<40位SHA>&path=README.md`：按完整 commit SHA 读取文件，返回 UTF-8 内容与含该 SHA 的永久链接。
@@ -34,6 +35,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /v1/ecommerce/search?marketplace=amazon_us&asin=B0EXAMPLE1`：按 ASIN 直采 Amazon 公开商品页价格快照，返回页面可见价、划线价、促销与估算到手价（字段见 [ecommerce-monitoring.md](docs/ecommerce-monitoring.md) 第 3 节）；缺失字段一律 `null` 并在 `field_status` 标注。当日缓存到 UTC 零点（`refresh=true` 可绕过，仍受限流约束，失败时回退旧快照并标 `stale`）；上游 503/验证码当日熔断该 ASIN（跨请求生效，次日恢复），有旧快照则标 `cached: true, stale: true` 返回，无则 503；429 与网络超时最多重试 2 次后返回 503 `upstream_rate_limited`；robots.txt disallow 的路径返回 503 `robots_blocked`。试运行仅内部使用，不对外提供原始页面内容。
 
 ```bash
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/meta"
+
 curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/oss/search?provider=github&repository=fastapi/fastapi"
 
@@ -80,6 +84,14 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 10 9 * * * cd /opt/overseas-retrieval-hub && . .venv/bin/activate && python -m app.jobs.ecommerce_watchlist
 ```
 
+### 版本与兼容
+
+- 发布版本以 annotated tag `vX.Y.Z` 为唯一真源；`pyproject.toml`、`app/__init__.py` 与 retrieval-hub skill 的 `metadata.version` 必须与 tag 一致，交付前用 `python .agents/scripts/check_version.py` 校验；发布时加 `--tag vX.Y.Z` 校验 annotated tag 及 tag 树内版本。
+- 发布顺序：变更先合并到 `main`，再在 `main` 上打 annotated tag 并推送；先打 tag 再 squash 合并会让 tag 指向分支 commit。
+- 服务契约版本由 `GET /v1/meta` 的 `api_version` 声明，仅在 S2/S3 变更时递增；`/v1` 路径只做增量变更（新增端点、可选参数、响应字段），破坏性变更走 `/v2` 并保留至少 30 天迁移窗口。
+- 废弃路径通过 `Deprecation`（RFC 9745）与 `Sunset`（RFC 8594）响应头声明；已退役路径返回 `426 endpoint_retired` 并携带 `upgrade_url`。
+- 变更记录见 [CHANGELOG.md](CHANGELOG.md)；破坏性变更必须同时出现在 CHANGELOG 与 GitHub Release。
+
 ## VPS 试运行
 
 当前实现可在目标 1 核 1 GB VPS 上做小范围试运行，但不建议直接作为公网生产服务暴露。
@@ -121,6 +133,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ## 文档导航
 
+- [版本变更记录](CHANGELOG.md)
 - [架构与资源约束](docs/architecture.md)
 - [部署形态与演进路线](docs/deployment.md)
 - [VPS 部署操作手册](docs/deploy-guide.md)
@@ -155,11 +168,12 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ├─ config/                   # 数据源和 watchlist 样例
 ├─ deploy/                   # Caddyfile 与 systemd 部署样例
 ├─ docs/                     # 架构、数据源、成本和路线图
+├─ CHANGELOG.md              # 版本变更记录（真源是 annotated tag）
 ├─ evals/                    # 电商、开源、学术评测样例
 ├─ tests/                    # 应用测试与 skill 规范、覆盖率门禁单测
 ├─ .agents/
 │  ├─ skills/                # 15 个流程与规则资产 skill，按需加载
-│  └─ scripts/               # secret_scan.py、coverage_gate.py
+│  └─ scripts/               # secret_scan.py、coverage_gate.py、check_version.py
 ├─ .github/workflows/        # CI：lint、测试、覆盖率门禁与 gitleaks 扫描
 ├─ pyproject.toml            # ruff / pytest / coverage 配置
 ├─ requirements-dev.txt      # 开发期依赖
@@ -178,6 +192,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | `.agents/skills/` | 15 个 skill，遵循 [Agent Skills 规范](https://agentskills.io/specification)：`name` 与目录同名、`description` ≤1024 字符、正文 <500 行 | 按 `description` 触发或显式调用 |
 | `.agents/scripts/secret_scan.py` | 发往远端的正文敏感信息闸门 | 手动 + 交付前必跑 |
 | `.agents/scripts/coverage_gate.py` | 增量行覆盖率门禁（阈值 80%） | `dev-quality` skill 调用 |
+| `.agents/scripts/check_version.py` | 版本一致性门禁（pyproject / app / skill / api_version / tag） | 交付前必跑，CI 同名步骤 |
 
 技能分两类，不要混用：**流程类**（brainstorming / writing-plans / test-driven-development / systematic-debugging / verification-before-completion / dev-quality 等）规定"怎么做事"；**规则资产类**（python-standards / code-review-dimensions / security-check）提供"按什么标准判断"。技能索引与触发时机见 `AGENTS.md` 第 6 节。
 
@@ -188,10 +203,11 @@ python -m pytest
 ruff check . && ruff format --check .
 python -m pytest --cov=app --cov-report=xml:coverage.xml
 python .agents/scripts/coverage_gate.py --coverage coverage.xml
+python .agents/scripts/check_version.py          # 校验 pyproject/app/skill 版本一致
 python -m pytest tests/test_skills_format.py     # 校验 skill 是否仍符合规范
 ```
 
-CI 与本地一致：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 上执行 `ruff check`、`ruff format --check`、`pytest` 与增量覆盖率门禁（覆盖率报告作为 artifact 保留 7 天）；`secret-scan` job 用 gitleaks 扫描本次 PR 提交与推送区间，手动触发（`workflow_dispatch`）时扫描全历史。`.gitleaks.toml` 仅豁免测试夹具中的固定假值 `test-token` 与 `testtoken123`，不再按路径整文件放行。
+CI 与本地一致：`.github/workflows/ci.yml` 在 push 到 `main` 与 PR 上执行 `ruff check`、`ruff format --check`、版本一致性、`pytest` 与增量覆盖率门禁（覆盖率报告作为 artifact 保留 7 天）；`secret-scan` job 用 gitleaks 扫描本次 PR 提交与推送区间，手动触发（`workflow_dispatch`）时扫描全历史。`.gitleaks.toml` 仅豁免测试夹具中的固定假值 `test-token` 与 `testtoken123`，不再按路径整文件放行。
 
 `.agents/skills/` 中的部分流程 skill 改编自 [obra/superpowers](https://github.com/obra/superpowers)（MIT），其余为适配本仓场景重写；`.agents/scripts/secret_scan.py` 沿用同类规则集并补入 GitHub 令牌形态。
 

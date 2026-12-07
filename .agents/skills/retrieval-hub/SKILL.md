@@ -2,6 +2,9 @@
 name: retrieval-hub
 description: Query the overseas retrieval gateway for GitHub repos, releases, commit files, OSV vulnerabilities, deps.dev package metadata and OpenAlex scholarly works. Use when the user asks about open-source project metadata, dependency vulnerabilities, package licenses/dependencies, or academic papers that need source URLs and fetch timestamps.
 license: MIT
+metadata:
+  version: 0.2.0
+  api_version: 1
 ---
 
 # Overseas Retrieval Hub
@@ -15,16 +18,27 @@ Use the deployed HTTP API as the source of truth. Never invent results when the 
 - Never print the token, put it in a URL, or write it into a file.
 - If either variable is missing, stop and ask the user to configure it.
 
+## Contract check
+
+`GET /v1/meta` is the authoritative contract: it lists current endpoints, parameters and enums. Fetch it whenever you need to confirm what exists:
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" "$RETRIEVAL_BASE_URL/v1/meta"
+```
+
+If the returned `api_version` is greater than this skill's `metadata.api_version`, tell the user to reinstall the skill from a newer `vX.Y.Z` tag before continuing.
+
 ## Rules
 
 1. Every `/v1/*` request sends the token with curl's `--oauth2-bearer` flag (the API expects a bearer credential).
 2. Always keep `source_url` and `fetched_at` in the answer.
 3. If `cached` is true, say the data is cached; if `stale` is true, warn that it may be outdated.
 4. On 429, wait for `Retry-After` seconds instead of retrying immediately.
-5. On 5xx or timeout, retry at most twice with backoff; then report the error code and `request_id`.
+5. On 5xx or timeout, retry at most twice with backoff, except 503 `robots_blocked` which must not be retried; then report the error code and `request_id`.
 6. Do not retry 401/422; fix the token or parameters instead.
 7. If `results` is empty, report the `reason`; do not fabricate data.
-8. `/v1/ecommerce/search` is not implemented yet. Say so instead of guessing.
+8. Treat `GET /v1/meta` as the authoritative contract. If an endpoint is absent there, say it is not available instead of guessing.
+9. On 400/422 caused by an unknown parameter, fetch `/v1/meta` and rebuild the request from its parameter names and declared enums; when a parameter has no declared enum, follow the server's 400 message. Never retry the same hard-coded URL.
 
 ## Endpoints
 
@@ -69,6 +83,15 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "$RETRIEVAL_BASE_URL/v1/scholar/search?provider=openalex&query=QUERY&open_access_only=true&limit=10"
 ```
+
+### Amazon product price snapshot
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/ecommerce/search?provider=amazon_page&marketplace=amazon_us&asin=ASIN10CHARS"
+```
+
+Only `provider=amazon_page` and `marketplace=amazon_us` are supported. A 503 `robots_blocked` means the source forbids fetching; report it and do not retry through other paths.
 
 ## Answer format
 

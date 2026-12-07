@@ -18,6 +18,7 @@ class ErrorCode(StrEnum):
     ROBOTS_BLOCKED = "robots_blocked"
     PARSE_FAILED = "parse_failed"
     CACHE_ERROR = "cache_error"
+    ENDPOINT_RETIRED = "endpoint_retired"
 
 
 class ApiError(Exception):
