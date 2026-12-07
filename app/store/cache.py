@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 # 按数据特性的分级 TTL；None 表示内容不可变、可长期保存。
+# ecommerce:amazon_page 的 TTL 动态计算（当日缓存），在 ttl_seconds_for 中特判。
 CACHE_TTL_SECONDS: dict[str, int | None] = {
     "oss:github:repository": 600,
     "oss:github:releases": 300,
@@ -25,11 +26,24 @@ CACHE_TTL_SECONDS: dict[str, int | None] = {
     "scholar:openalex": 86400,
 }
 DEFAULT_CACHE_TTL_SECONDS = 600
+# 当日缓存 namespace：TTL 到下一个 UTC 零点。
+DAILY_TTL_NAMESPACES = frozenset({"ecommerce:amazon_page"})
+DAILY_TTL_MINIMUM_SECONDS = 60
 
 
-def ttl_seconds_for(namespace: str) -> int | None:
+def ttl_seconds_for(namespace: str, *, now: datetime | None = None) -> int | None:
     """Return the configured TTL for a cache namespace."""
+    if namespace in DAILY_TTL_NAMESPACES:
+        return _seconds_to_next_utc_midnight(now or datetime.now(UTC))
     return CACHE_TTL_SECONDS.get(namespace, DEFAULT_CACHE_TTL_SECONDS)
+
+
+def _seconds_to_next_utc_midnight(now: datetime) -> int:
+    """Seconds until the next UTC midnight, floored at a small positive value."""
+    current = now.astimezone(UTC)
+    next_day = current + timedelta(days=1)
+    next_midnight = datetime(next_day.year, next_day.month, next_day.day, tzinfo=UTC)
+    return max(DAILY_TTL_MINIMUM_SECONDS, int((next_midnight - current).total_seconds()) + 1)
 
 
 @dataclass(frozen=True)

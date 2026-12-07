@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     deps_dev_base_url: str = "https://api.deps.dev"
     openalex_base_url: str = "https://api.openalex.org"
     openalex_mailto: str = ""
+    amazon_base_url: str = "https://www.amazon.com"
     sqlite_path: Path = Path("./data/retrieval.db")
     cache_enabled: bool = True
     rate_limit_per_minute: int = Field(default=60, ge=0)

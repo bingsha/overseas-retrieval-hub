@@ -12,6 +12,7 @@ from fastapi import Header, Request
 from app.config import Settings
 from app.errors import ApiError, ErrorCode
 from app.rate_limit import CallerRateLimiter, UpstreamLimiter
+from app.services.ecommerce import EcommerceService, build_ecommerce_service
 from app.services.oss import OssService, build_oss_service
 from app.services.scholar import ScholarService, build_scholar_service
 from app.store.cache import CacheStore
@@ -41,6 +42,15 @@ def get_oss_service(request: Request) -> OssService:
 
 def get_scholar_service(request: Request) -> ScholarService:
     return build_scholar_service(
+        request.app.state.http_client,
+        get_settings(request),
+        cache=get_cache_store(request),
+        limiter=get_upstream_limiter(request),
+    )
+
+
+def get_ecommerce_service(request: Request) -> EcommerceService:
+    return build_ecommerce_service(
         request.app.state.http_client,
         get_settings(request),
         cache=get_cache_store(request),
