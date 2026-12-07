@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -87,14 +88,15 @@ async def run_watchlist(
                 extra={"asin": asin, "error": exc.message},
             )
             failed += 1
-            await _alert_no_data(
+            if await _alert_no_data(
                 store, notifier, item.marketplace, asin, exc.message, since=since, now=timestamp
-            )
+            ):
+                alert_failures += 1
             continue
         if not response.results:
             logger.warning("watchlist capture returned no snapshot", extra={"asin": asin})
             failed += 1
-            await _alert_no_data(
+            if await _alert_no_data(
                 store,
                 notifier,
                 item.marketplace,
@@ -102,7 +104,8 @@ async def run_watchlist(
                 "empty snapshot",
                 since=since,
                 now=timestamp,
-            )
+            ):
+                alert_failures += 1
             continue
 
         snapshot = response.results[0]
@@ -111,7 +114,7 @@ async def run_watchlist(
             # 这不是当日成功采集，按采集失败告警，且不写入历史污染基线。
             logger.warning("watchlist capture served stale cache", extra={"asin": asin})
             failed += 1
-            await _alert_no_data(
+            if await _alert_no_data(
                 store,
                 notifier,
                 item.marketplace,
@@ -119,36 +122,52 @@ async def run_watchlist(
                 "stale cache served after upstream failure",
                 since=since,
                 now=timestamp,
-            )
+            ):
+                alert_failures += 1
             continue
 
-        previous = store.previous(item.marketplace, asin, before=snapshot.fetched_at)
+        try:
+            # 通知基线取「上次成功告知用户」的快照；旧数据无该记录时用上一快照初始化。
+            # 与快照历史解耦：推送失败不阻塞落库，历史推进也不会吞掉未送达的变更。
+            baseline = store.get_notified(item.marketplace, asin)
+            if baseline is None:
+                previous = store.previous(item.marketplace, asin, before=snapshot.fetched_at)
+                if previous is not None:
+                    baseline = previous
+                    store.set_notified(previous, now=timestamp)
+
+            change = detect_change(baseline, snapshot) if baseline is not None else None
+            if change is not None and not store.has_alert_since(
+                item.marketplace, asin, "change", since=since
+            ):
+                if notifier is None:
+                    logger.info(
+                        "price change detected but webhook not configured", extra={"asin": asin}
+                    )
+                else:
+                    try:
+                        await notifier.send(build_change_card(snapshot, change))
+                    except ApiError:
+                        logger.warning(
+                            "change alert failed to send; will retry next run", exc_info=True
+                        )
+                        alert_failures += 1
+                    else:
+                        store.record_alert(item.marketplace, asin, "change", now=timestamp)
+                        store.set_notified(snapshot, now=timestamp)
+                        changes += 1
+
+            store.save(snapshot)
+            if baseline is None:
+                # 首日只建立基线，不告警。
+                store.set_notified(snapshot, now=timestamp)
+        except sqlite3.Error:
+            logger.warning("snapshot store failed; skipping asin", exc_info=True)
+            failed += 1
+            continue
+
         summaries.append(snapshot)
         captured += 1
-
-        change = detect_change(previous, snapshot) if previous is not None else None
-        if change is not None and not store.has_alert_since(
-            item.marketplace, asin, "change", since=since
-        ):
-            if notifier is None:
-                logger.info(
-                    "price change detected but webhook not configured", extra={"asin": asin}
-                )
-            else:
-                try:
-                    await notifier.send(build_change_card(snapshot, change))
-                except ApiError:
-                    # 告警未送达时不落库：保留旧基线，下次运行仍能检出同一变更。
-                    logger.warning(
-                        "change alert failed to send; snapshot left out of history for retry",
-                        exc_info=True,
-                    )
-                    alert_failures += 1
-                    continue
-                store.record_alert(item.marketplace, asin, "change", now=timestamp)
-                changes += 1
-
-        store.save(snapshot)
 
     if notifier is not None:
         try:
@@ -176,17 +195,24 @@ async def _alert_no_data(
     *,
     since: datetime,
     now: datetime,
-) -> None:
+) -> bool:
+    """Send a no-data card; return True when delivery failed."""
     if notifier is None:
-        return
+        return False
     if store.has_alert_since(marketplace, asin, "no_data", since=since):
-        return
+        return False
     try:
         await notifier.send(build_no_data_card(marketplace, asin, error))
     except ApiError:
         logger.warning("no-data alert failed to send", exc_info=True)
-        return
+        return True
     store.record_alert(marketplace, asin, "no_data", now=now)
+    return False
+
+
+def _exit_code(result: WatchlistRunResult) -> int:
+    """0 when every ASIN was captured and every alert was delivered."""
+    return 0 if (result.failed == 0 and result.alert_failures == 0) else 1
 
 
 def main() -> int:
@@ -238,7 +264,7 @@ def main() -> int:
             "alert_failures": result.alert_failures,
         },
     )
-    return 0 if (result.failed == 0 and result.alert_failures == 0) else 1
+    return _exit_code(result)
 
 
 if __name__ == "__main__":

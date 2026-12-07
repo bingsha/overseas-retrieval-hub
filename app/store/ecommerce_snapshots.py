@@ -26,6 +26,11 @@ class SnapshotStore:
         self._db_path = db_path
 
     def save(self, snapshot: EcommerceSnapshot) -> None:
+        """Persist a snapshot; re-saving the same fetch is a no-op.
+
+        当日缓存命中会让 API 与任务拿到同一 ``fetched_at`` 的快照，按
+        ``(marketplace, asin, fetched_at)`` 去重避免历史出现重复行。
+        """
         with connect(self._db_path) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
@@ -33,7 +38,11 @@ class SnapshotStore:
                 "(marketplace, asin, title, list_price, page_price, currency, package_count, "
                 "promo_type, promo_text, estimated_final_price, field_status, captured_at, "
                 "fetched_at, source, source_url) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
+                "WHERE NOT EXISTS ("
+                "  SELECT 1 FROM ecommerce_snapshots "
+                "  WHERE marketplace = ? AND asin = ? AND fetched_at = ?"
+                ")",
                 (
                     snapshot.marketplace,
                     snapshot.asin,
@@ -50,6 +59,9 @@ class SnapshotStore:
                     _format(snapshot.fetched_at),
                     snapshot.source,
                     snapshot.source_url,
+                    snapshot.marketplace,
+                    snapshot.asin,
+                    _format(snapshot.fetched_at),
                 ),
             )
             conn.commit()
@@ -135,6 +147,43 @@ class SnapshotStore:
                 (marketplace, asin, alert_kind, _format(since)),
             ).fetchone()
         return row is not None
+
+    def get_notified(self, marketplace: str, asin: str) -> EcommerceSnapshot | None:
+        """Snapshot last successfully told to the user, if any."""
+        with connect(self._db_path) as conn:
+            row = conn.execute(
+                "SELECT payload FROM ecommerce_notified_state WHERE marketplace = ? AND asin = ?",
+                (marketplace, asin),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return EcommerceSnapshot.model_validate_json(row["payload"])
+        except ValueError:
+            return None
+
+    def set_notified(
+        self,
+        snapshot: EcommerceSnapshot,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        updated_at = now or datetime.now(UTC)
+        with connect(self._db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO ecommerce_notified_state (marketplace, asin, payload, updated_at) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(marketplace, asin) DO UPDATE SET "
+                "payload = excluded.payload, updated_at = excluded.updated_at",
+                (
+                    snapshot.marketplace,
+                    snapshot.asin,
+                    snapshot.model_dump_json(),
+                    _format(updated_at),
+                ),
+            )
+            conn.commit()
 
 
 def _to_snapshot(row: Row) -> EcommerceSnapshot:

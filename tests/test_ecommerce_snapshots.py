@@ -131,3 +131,27 @@ def test_alert_dedup_is_scoped_by_kind(store: SnapshotStore) -> None:
     assert store.has_alert_since("amazon_us", ASIN, "change", since=NOW - timedelta(hours=24))
     assert not store.has_alert_since("amazon_us", ASIN, "no_data", since=NOW - timedelta(hours=24))
     assert not store.has_alert_since("amazon_us", ASIN, "change", since=NOW + timedelta(seconds=1))
+
+
+def test_saving_same_fetch_is_idempotent(store: SnapshotStore) -> None:
+    store.save(snapshot())
+    store.save(snapshot())
+
+    assert len(store.latest_per_asin(since=NOW - timedelta(days=1))) == 1
+
+
+def test_notified_state_roundtrip_and_upsert(store: SnapshotStore) -> None:
+    assert store.get_notified("amazon_us", ASIN) is None
+
+    store.set_notified(snapshot(page_price=29.99), now=NOW)
+    store.set_notified(snapshot(page_price=24.99), now=NOW)
+
+    notified = store.get_notified("amazon_us", ASIN)
+    assert notified is not None
+    assert notified.page_price == 24.99
+
+
+def test_notified_state_is_scoped_to_asin(store: SnapshotStore) -> None:
+    store.set_notified(snapshot(asin="B0OTHER001", page_price=9.99), now=NOW)
+
+    assert store.get_notified("amazon_us", ASIN) is None

@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS cache_entries (
@@ -83,6 +83,16 @@ CREATE TABLE IF NOT EXISTS ecommerce_alert_log (
 );
 CREATE INDEX IF NOT EXISTS idx_ecommerce_alert_log_lookup
     ON ecommerce_alert_log(marketplace, asin, alert_kind, sent_at DESC);
+
+-- v3: 通知基线。只保存「上次成功告知用户」的快照，用于告警比较；
+-- 与快照历史解耦后，推送失败不会阻塞历史落库，也不会因历史推进而丢告警。
+CREATE TABLE IF NOT EXISTS ecommerce_notified_state (
+    marketplace TEXT NOT NULL,
+    asin TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (marketplace, asin)
+);
 """
 
 
