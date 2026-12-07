@@ -31,7 +31,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0`：查询已知漏洞；`version` 可省略以查询该包的全部漏洞。
 - `GET /v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0`：返回包版本元数据、许可证与直接/间接依赖；生态支持 `PYPI`、`NPM`、`GO`、`MAVEN`、`CARGO`、`NUGET`（大小写不敏感）。
 - `GET /v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true&limit=10`：检索 OpenAlex 学术作品，返回 DOI、出版年、作者与开放获取链接；`OPENALEX_MAILTO` 可加入 polite pool。
-- `GET /v1/ecommerce/search?marketplace=amazon_us&asin=B0EXAMPLE1`：按 ASIN 直采 Amazon 公开商品页价格快照，返回页面可见价、划线价、促销与估算到手价（字段见 [ecommerce-monitoring.md](docs/ecommerce-monitoring.md) 第 3 节）；缺失字段一律 `null` 并在 `field_status` 标注。当日缓存到 UTC 零点（`refresh=true` 可绕过，仍受限流约束）；上游 503/验证码当日熔断该 ASIN，有旧快照则标 `cached: true, stale: true` 返回，无则 503；robots.txt disallow 的路径返回 503 `robots_blocked`。试运行仅内部使用，不对外提供原始页面内容。
+- `GET /v1/ecommerce/search?marketplace=amazon_us&asin=B0EXAMPLE1`：按 ASIN 直采 Amazon 公开商品页价格快照，返回页面可见价、划线价、促销与估算到手价（字段见 [ecommerce-monitoring.md](docs/ecommerce-monitoring.md) 第 3 节）；缺失字段一律 `null` 并在 `field_status` 标注。当日缓存到 UTC 零点（`refresh=true` 可绕过，仍受限流约束，失败时回退旧快照并标 `stale`）；上游 503/验证码当日熔断该 ASIN（跨请求生效，次日恢复），有旧快照则标 `cached: true, stale: true` 返回，无则 503；429 与网络超时最多重试 2 次后返回 503 `upstream_rate_limited`；robots.txt disallow 的路径返回 503 `robots_blocked`。试运行仅内部使用，不对外提供原始页面内容。
 
 ```bash
 curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \

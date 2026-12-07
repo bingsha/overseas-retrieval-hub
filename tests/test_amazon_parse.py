@@ -147,3 +147,41 @@ def test_non_dollar_currency_from_jsonld() -> None:
 
     assert snapshot.currency == "GBP"
     assert snapshot.page_price == 24.5
+
+
+def test_navigation_deals_text_is_not_a_promotion() -> None:
+    """导航「Today's Deals」不能被误判为促销。"""
+    html = (
+        f"{JSONLD_PRICE}"
+        '<html><body><div id="nav-xshop"><a href="/deals">Today\'s Deals</a>'
+        '<a href="/gp/goldbox">Deal of the Day</a></div>'
+        '<span id="productTitle">Example Widget</span></body></html>'
+    )
+    snapshot = _parse(html)
+
+    assert snapshot.promo_type == "none"
+    assert snapshot.promo_text is None
+    assert snapshot.field_status["promo_type"] == "ok"
+
+
+def test_promo_container_text_inside_nav_is_ignored() -> None:
+    html = (
+        f"{JSONLD_PRICE}"
+        '<html><body><div class="nav-deals"><span>Special offer</span></div>'
+        '<span id="productTitle">Example Widget</span></body></html>'
+    )
+    snapshot = _parse(html)
+
+    assert snapshot.promo_type == "none"
+
+
+def test_package_count_from_feature_bullets() -> None:
+    html = (
+        '<span id="productTitle">Example Batteries</span>'
+        '<div id="feature-bullets"><ul><li>Value 3-Pack bundle</li></ul></div>'
+        '<span class="a-price"><span class="a-offscreen">$14.99</span></span>'
+    )
+    snapshot = _parse(html)
+
+    assert snapshot.package_count == 3
+    assert snapshot.page_price == 14.99

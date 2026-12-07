@@ -55,6 +55,8 @@ def get_ecommerce_service(request: Request) -> EcommerceService:
         get_settings(request),
         cache=get_cache_store(request),
         limiter=get_upstream_limiter(request),
+        breaker=request.app.state.ecommerce_breaker,
+        robots_cache=request.app.state.robots_cache,
     )
 
 

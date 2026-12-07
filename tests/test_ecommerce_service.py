@@ -10,7 +10,7 @@ import pytest
 
 from app.errors import ApiError, ErrorCode
 from app.services.caching import make_cache_key
-from app.services.ecommerce import build_ecommerce_service
+from app.services.ecommerce import CircuitBreaker, build_ecommerce_service
 from app.store.cache import CacheStore
 from app.store.schema import init_db
 
@@ -139,14 +139,19 @@ async def test_circuit_serves_expired_cache_as_stale(cache: CacheStore) -> None:
     )
 
     breaker_service = build_service(UpstreamScript([httpx.Response(503, text="busy")]), cache=cache)
-    with pytest.raises(ApiError):
-        await breaker_service.search(marketplace="amazon_us", asin=ASIN, refresh=True, today=TODAY)
-    served = await breaker_service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+    # refresh 回源失败：回退过期快照并标 stale，同时触发当日熔断。
+    served = await breaker_service.search(
+        marketplace="amazon_us", asin=ASIN, refresh=True, today=TODAY
+    )
 
     assert served.results[0].cached is True
     assert served.results[0].stale is True
     assert served.degraded is True
     assert served.sources[0].status == "failed"
+
+    # 熔断后普通查询不再回源，继续返回同一份 stale 快照。
+    followup = await breaker_service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+    assert followup.results[0].stale is True
 
 
 async def test_circuit_recovers_next_day(cache: CacheStore) -> None:
@@ -165,3 +170,40 @@ async def test_circuit_recovers_next_day(cache: CacheStore) -> None:
     assert next_day.results[0].page_price == 29.99
     assert next_day.results[0].cached is False
     assert script.product_requests == 2
+
+
+async def test_refresh_failure_falls_back_to_cached_snapshot(cache: CacheStore) -> None:
+    """refresh 回源失败时回退已有缓存并标 stale，不丢已有数据。"""
+    script = UpstreamScript([httpx.Response(200, text=PRODUCT_HTML)])
+    service = build_service(script, cache=cache)
+    await service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+
+    failing = build_service(UpstreamScript([httpx.Response(503, text="busy")]), cache=cache)
+    served = await failing.search(marketplace="amazon_us", asin=ASIN, refresh=True, today=TODAY)
+
+    assert served.results[0].page_price == 29.99
+    assert served.results[0].cached is True
+    assert served.results[0].stale is True
+    assert served.degraded is True
+
+
+async def test_circuit_serves_fresh_cache_without_stale_flag(cache: CacheStore) -> None:
+    script = UpstreamScript([httpx.Response(200, text=PRODUCT_HTML)])
+    service = build_service(script, cache=cache)
+    await service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+
+    breaker = CircuitBreaker()
+    breaker.trip("amazon_us", ASIN, today=TODAY)
+    tripped_service = build_ecommerce_service(
+        httpx.AsyncClient(transport=httpx.MockTransport(script.handler)),
+        SettingsStub(),
+        cache=cache,
+        limiter=None,
+        breaker=breaker,
+    )
+
+    served = await tripped_service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+
+    assert served.results[0].cached is True
+    assert served.results[0].stale is False
+    assert served.degraded is False

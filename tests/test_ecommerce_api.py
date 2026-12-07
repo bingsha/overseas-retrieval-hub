@@ -208,3 +208,50 @@ def test_search_maps_robots_blocked(settings: Settings, monkeypatch: pytest.Monk
 
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "robots_blocked"
+
+
+def test_circuit_breaker_survives_across_requests(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """熔断必须跨请求生效：deps 每请求新建 service，但 breaker 在 app.state。"""
+    product_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal product_calls
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_OK)
+        product_calls += 1
+        return httpx.Response(503, text="busy")
+
+    with make_client(settings, monkeypatch, handler) as test_client:
+        first = test_client.get("/v1/ecommerce/search", params=PARAMS, headers=AUTH)
+        second = test_client.get("/v1/ecommerce/search", params=PARAMS, headers=AUTH)
+
+    assert first.status_code == 503
+    assert second.status_code == 503
+    # 熔断后第二个请求不再回源。
+    assert product_calls == 1
+
+
+def test_robots_fetched_once_across_requests(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """robots.txt 缓存进程级：两个不同 ASIN 的请求只抓一次 robots。"""
+    robots_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal robots_calls
+        if request.url.path == "/robots.txt":
+            robots_calls += 1
+            return httpx.Response(200, text=ROBOTS_OK)
+        return httpx.Response(200, text=PRODUCT_HTML)
+
+    with make_client(settings, monkeypatch, handler) as test_client:
+        first = test_client.get("/v1/ecommerce/search", params=PARAMS, headers=AUTH)
+        second = test_client.get(
+            "/v1/ecommerce/search", params={**PARAMS, "asin": "B0EXAMPLE2"}, headers=AUTH
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert robots_calls == 1

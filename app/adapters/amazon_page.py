@@ -1,8 +1,9 @@
-"""Amazon public product-page adapter (no login, no captcha bypass, no retry).
+"""Amazon public product-page adapter (no login, no captcha bypass, no retry on 503).
 
 约束见 ``docs/ecommerce-monitoring.md`` 第 2.1 节：
 - 只访问公开商品页；robots.txt disallow 的路径直接跳过并记录原因；
 - 上游 503/疑似验证码时抛出可熔断错误，由服务层当日熔断，本适配器不重试；
+- 429 与网络超时按统一重试策略最多重试 2 次（带退避），最终仍失败才映射错误；
 - 解析细节全部委托给纯函数模块 ``amazon_parse``。
 """
 
@@ -17,16 +18,18 @@ import httpx
 
 from app.adapters.amazon_parse import parse_product_page
 from app.errors import ApiError, ErrorCode
+from app.http_client import _backoff
 from app.models.ecommerce import EcommerceSnapshot
 
 logger = logging.getLogger("app.adapters.amazon_page")
 
 ROBOTS_TTL_SECONDS = 24 * 60 * 60
+MAX_RETRIES = 2
 PRODUCT_PATH_TEMPLATE = "/dp/{asin}"
 CAPTCHA_MARKERS = (
     "api-services-support@amazon.com",
     "to discuss automated access",
-    "captcha",
+    "enter the characters you see below",
 )
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -34,18 +37,39 @@ USER_AGENT = (
 )
 
 
+class RobotsCache:
+    """进程级 robots.txt 缓存：按 base URL 保存解析结果，默认 24 小时。"""
+
+    def __init__(self, *, ttl_seconds: int = ROBOTS_TTL_SECONDS) -> None:
+        self._ttl_seconds = ttl_seconds
+        self._entries: dict[str, tuple[RobotFileParser, float]] = {}
+
+    def get(self, base_url: str) -> RobotFileParser | None:
+        entry = self._entries.get(base_url)
+        if entry is None:
+            return None
+        parser, fetched_at = entry
+        if time.monotonic() - fetched_at >= self._ttl_seconds:
+            return None
+        return parser
+
+    def set(self, base_url: str, parser: RobotFileParser) -> None:
+        self._entries[base_url] = (parser, time.monotonic())
+
+
 class AmazonPageAdapter:
-    """Fetch one public Amazon product page per call, without retries."""
+    """Fetch one public Amazon product page per call; only 429/timeouts retry."""
 
     def __init__(
         self,
         client: httpx.AsyncClient,
         *,
         base_url: str = "https://www.amazon.com",
+        robots_cache: RobotsCache | None = None,
     ) -> None:
         self._client = client
         self._base_url = base_url.rstrip("/")
-        self._robots_cache: tuple[RobotFileParser, float] | None = None
+        self._robots_cache = robots_cache if robots_cache is not None else RobotsCache()
 
     async def fetch(self, *, marketplace: str, asin: str) -> EcommerceSnapshot:
         if marketplace != "amazon_us":
@@ -81,24 +105,46 @@ class AmazonPageAdapter:
         return f"{self._base_url}{PRODUCT_PATH_TEMPLATE.format(asin=asin)}"
 
     async def _get_product_page(self, asin: str) -> httpx.Response:
-        try:
-            response = await self._client.get(
-                self._product_url(asin),
-                headers={"User-Agent": USER_AGENT, "Accept-Language": "en-US"},
-            )
-        except httpx.TimeoutException as exc:
-            raise ApiError(
-                504,
-                ErrorCode.UPSTREAM_UNAVAILABLE,
-                "Amazon product page request timed out",
-            ) from exc
-        except httpx.TransportError as exc:
-            raise ApiError(
-                502,
-                ErrorCode.UPSTREAM_UNAVAILABLE,
-                "Amazon product page request failed",
-            ) from exc
+        """GET the product page; retry only 429 and network failures.
 
+        503 与验证码页面是熔断触发条件，重试只会加剧上游压力，因此立即上抛。
+        """
+        url = self._product_url(asin)
+        headers = {"User-Agent": USER_AGENT, "Accept-Language": "en-US"}
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                response = await self._client.get(url, headers=headers)
+            except httpx.TimeoutException as exc:
+                if attempt >= MAX_RETRIES:
+                    raise ApiError(
+                        504,
+                        ErrorCode.UPSTREAM_UNAVAILABLE,
+                        "Amazon product page request timed out",
+                    ) from exc
+            except httpx.TransportError as exc:
+                if attempt >= MAX_RETRIES:
+                    raise ApiError(
+                        502,
+                        ErrorCode.UPSTREAM_UNAVAILABLE,
+                        "Amazon product page request failed",
+                    ) from exc
+            else:
+                if response.status_code == 429:
+                    if attempt >= MAX_RETRIES:
+                        raise ApiError(
+                            503,
+                            ErrorCode.UPSTREAM_RATE_LIMITED,
+                            "Amazon rate limited the product page request",
+                            upstream_status=429,
+                        )
+                    await response.aclose()
+                else:
+                    return self._checked_response(response)
+            await _backoff(attempt)
+        raise RuntimeError("retry loop exhausted without returning a response")
+
+    @staticmethod
+    def _checked_response(response: httpx.Response) -> httpx.Response:
         status = response.status_code
         if status == 200:
             body = response.text
@@ -135,15 +181,14 @@ class AmazonPageAdapter:
         )
 
     async def _load_robots(self) -> RobotFileParser | None:
-        """Return a robots parser cached for 24h, or None when unavailable.
+        """Return a cached robots parser, or None when unavailable.
 
         robots.txt 本身抓取失败按 fail-open 处理并告警：文档只要求
         ``disallow`` 的路径跳过，未要求 robots 不可达时拒绝抓取。
         """
-        if self._robots_cache is not None:
-            parser, fetched_at = self._robots_cache
-            if time.monotonic() - fetched_at < ROBOTS_TTL_SECONDS:
-                return parser
+        cached = self._robots_cache.get(self._base_url)
+        if cached is not None:
+            return cached
 
         robots_url = f"{self._base_url}/robots.txt"
         try:
@@ -155,5 +200,5 @@ class AmazonPageAdapter:
 
         parser = RobotFileParser()
         parser.parse(response.text.splitlines())
-        self._robots_cache = (parser, time.monotonic())
+        self._robots_cache.set(self._base_url, parser)
         return parser

@@ -11,14 +11,14 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from app.adapters.amazon_page import AmazonPageAdapter
+from app.adapters.amazon_page import AmazonPageAdapter, RobotsCache
 from app.errors import ApiError, ErrorCode
 from app.models.ecommerce import (
     EcommerceSearchQuery,
     EcommerceSearchResponse,
     EcommerceSourceStatus,
 )
-from app.services.caching import make_cache_key, serve_cached
+from app.services.caching import TRANSIENT_ERROR_CODES, make_cache_key, serve_cached
 from app.store.cache import ttl_seconds_for
 
 if TYPE_CHECKING:
@@ -124,7 +124,22 @@ class EcommerceService:
     async def _fetch_and_cache(
         self, marketplace: str, asin: str, *, refresh: bool, today: date
     ) -> EcommerceSearchResponse:
-        response = await self._fetch_response(marketplace, asin, today=today, refresh=refresh)()
+        try:
+            response = await self._fetch_response(marketplace, asin, today=today, refresh=refresh)()
+        except ApiError as exc:
+            if exc.code in TRANSIENT_ERROR_CODES:
+                stale = await self._cached_response(marketplace, asin, stale=True)
+                if stale is not None:
+                    stale.degraded = True
+                    stale.sources = [
+                        EcommerceSourceStatus(
+                            name="amazon_page",
+                            status="failed",
+                            error="refresh failed; stale cache served",
+                        )
+                    ]
+                    return stale
+            raise
         if self._cache is not None:
             try:
                 await asyncio.to_thread(
@@ -140,33 +155,52 @@ class EcommerceService:
                 logger.warning("cache write failed", exc_info=True)
         return response.mark_cached(cached=False)
 
+    async def _cached_response(
+        self, marketplace: str, asin: str, *, stale: bool
+    ) -> EcommerceSearchResponse | None:
+        """Read a cached snapshot, optionally flagged as stale; None if unusable."""
+        if self._cache is None:
+            return None
+        try:
+            entry = await asyncio.to_thread(self._cache.get, self._cache_key(marketplace, asin))
+        except sqlite3.Error:
+            logger.warning("cache read failed", exc_info=True)
+            return None
+        if entry is None:
+            return None
+        try:
+            parsed = EcommerceSearchResponse.model_validate_json(entry.payload)
+        except ValidationError:
+            return None
+        return parsed.mark_cached(cached=True, stale=stale)
+
     async def _serve_tripped(self, marketplace: str, asin: str) -> EcommerceSearchResponse:
         """熔断期间：优先回放缓存（过期标 stale），无缓存则 503。"""
-        entry = None
         if self._cache is not None:
             try:
                 entry = await asyncio.to_thread(self._cache.get, self._cache_key(marketplace, asin))
             except sqlite3.Error:
                 logger.warning("cache read failed", exc_info=True)
-        if entry is not None:
-            try:
-                parsed = EcommerceSearchResponse.model_validate_json(entry.payload)
-            except ValidationError:
-                parsed = None
-            if parsed is not None:
-                if entry.is_expired():
-                    parsed = parsed.mark_cached(cached=True, stale=True)
-                    parsed.degraded = True
-                    parsed.sources = [
-                        EcommerceSourceStatus(
-                            name="amazon_page",
-                            status="failed",
-                            error="circuit open; stale cache served",
-                        )
-                    ]
-                else:
-                    parsed.mark_cached(cached=True)
-                return parsed
+                entry = None
+            if entry is not None:
+                try:
+                    parsed = EcommerceSearchResponse.model_validate_json(entry.payload)
+                except ValidationError:
+                    parsed = None
+                if parsed is not None:
+                    if entry.is_expired():
+                        parsed = parsed.mark_cached(cached=True, stale=True)
+                        parsed.degraded = True
+                        parsed.sources = [
+                            EcommerceSourceStatus(
+                                name="amazon_page",
+                                status="failed",
+                                error="circuit open; stale cache served",
+                            )
+                        ]
+                    else:
+                        parsed.mark_cached(cached=True)
+                    return parsed
         raise ApiError(
             503,
             ErrorCode.UPSTREAM_UNAVAILABLE,
@@ -180,10 +214,17 @@ def build_ecommerce_service(
     *,
     cache: CacheStore | None = None,
     limiter: UpstreamLimiter | None = None,
+    breaker: CircuitBreaker | None = None,
+    robots_cache: RobotsCache | None = None,
 ) -> EcommerceService:
     return EcommerceService(
-        AmazonPageAdapter(client, base_url=settings.amazon_base_url),
+        AmazonPageAdapter(
+            client,
+            base_url=settings.amazon_base_url,
+            robots_cache=robots_cache,
+        ),
         base_url=settings.amazon_base_url,
         cache=cache,
         limiter=limiter,
+        breaker=breaker,
     )

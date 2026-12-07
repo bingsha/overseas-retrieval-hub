@@ -29,9 +29,12 @@ _PACK_RE = re.compile(r"(\d{1,2})[-\s]?pack\b", re.IGNORECASE)
 _PACK_OF_RE = re.compile(r"pack\s+of\s+(\d{1,2})", re.IGNORECASE)
 _LIGHTNING_RE = re.compile(r"lightning\s+deal", re.IGNORECASE)
 _PRIME_ONLY_RE = re.compile(r"prime\s+(exclusive|only)", re.IGNORECASE)
-_PROMO_HINT_RE = re.compile(
-    r"coupon|deal|discount|special offer|promotion|save\s+\d+", re.IGNORECASE
-)
+_PROMO_HINT_RE = re.compile(r"coupon|promotion|special offer|save\s+\d|discount", re.IGNORECASE)
+# 促销容器：只在页面里这些通用容器内做宽泛匹配，避免导航「Today's Deals」误判。
+_PROMO_CONTAINER_HINTS = ("coupon", "deal", "promo", "promotion", "savings")
+_PROMO_CONTAINER_EXCLUDES = ("nav", "footer", "masthead")
+_PACKAGE_TEXT_CONTAINERS = ("productTitle", "feature-bullets")
+_PROMO_TEXT_MAX_LENGTH = 200
 
 
 @dataclass(frozen=True)
@@ -271,33 +274,67 @@ class _Promo:
 
 
 def _extract_promo(soup: BeautifulSoup) -> _Promo:
+    """强模式全文匹配；宽泛的促销词只在促销容器内认，避免导航文案误判。"""
     texts = [text.strip() for text in soup.stripped_strings]
     for pattern, promo_type in (
         (_COUPON_PERCENT_RE, "coupon"),
         (_COUPON_ABSOLUTE_RE, "coupon"),
         (_LIGHTNING_RE, "lightning"),
         (_PRIME_ONLY_RE, "prime_only"),
+        (_DEAL_PERCENT_RE, "deal"),
     ):
         for text in texts:
-            match = pattern.search(text)
-            if match:
-                return _Promo(promo_type, text)
-    for text in texts:
-        if _DEAL_PERCENT_RE.search(text):
-            return _Promo("deal", text)
-    for text in texts:
+            if pattern.search(text):
+                return _Promo(promo_type, text[:_PROMO_TEXT_MAX_LENGTH])
+    for text in _promo_container_texts(soup):
         if _PROMO_HINT_RE.search(text):
-            return _Promo("unknown", text)
+            return _Promo("unknown", text[:_PROMO_TEXT_MAX_LENGTH])
     return _Promo("none", None)
 
 
+def _is_promo_container(tag: object) -> bool:
+    getter = getattr(tag, "get", None)
+    if getter is None:
+        return False
+    raw = " ".join([*_attr_list(getter("class")), str(getter("id") or "")]).lower()
+    if not raw:
+        return False
+    if any(word in raw for word in _PROMO_CONTAINER_EXCLUDES):
+        return False
+    return any(word in raw for word in _PROMO_CONTAINER_HINTS)
+
+
+def _attr_list(value: object) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _promo_container_texts(soup: BeautifulSoup) -> list[str]:
+    texts: list[str] = []
+    seen: set[str] = set()
+    for tag in soup.find_all(True):
+        if not _is_promo_container(tag):
+            continue
+        for text in tag.stripped_strings:
+            normalised = text.strip()
+            if normalised and normalised not in seen:
+                seen.add(normalised)
+                texts.append(normalised)
+    return texts
+
+
 def _extract_package_count(soup: BeautifulSoup) -> int:
-    node = soup.find(id="productTitle")
-    text = _dom_text(node.get_text()) if node else ""
-    for pattern in (_PACK_RE, _PACK_OF_RE):
-        match = pattern.search(text)
-        if match:
-            return int(match.group(1))
+    """从标题与要点（通用容器）取件数；只记录件数，不做单价比推断。"""
+    for node_id in _PACKAGE_TEXT_CONTAINERS:
+        node = soup.find(id=node_id)
+        if node is None:
+            continue
+        text = _dom_text(node.get_text(" "))
+        if not text:
+            continue
+        for pattern in (_PACK_RE, _PACK_OF_RE):
+            match = pattern.search(text)
+            if match:
+                return int(match.group(1))
     return 1
 
 
