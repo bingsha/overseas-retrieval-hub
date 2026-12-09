@@ -35,7 +35,7 @@ _MD_ESCAPES = {
     "<": "&#60;",
     ">": "&#62;",
     "*": "&#42;",
-    "~": "&sim;",
+    "~": "&#126;",
     "`": "&#96;",
     "[": "&#91;",
     "]": "&#93;",
@@ -50,7 +50,10 @@ def build_change_card(snapshot: EcommerceSnapshot, change: PriceChange) -> dict:
         {"tag": "markdown", "content": f"**{_display_title(snapshot)}**"},
         {
             "tag": "markdown",
-            "content": (f"<font color='grey'>ASIN {snapshot.asin} · {snapshot.marketplace}</font>"),
+            "content": (
+                f"<font color='grey'>ASIN {_escape_md(snapshot.asin)} · "
+                f"{_escape_md(snapshot.marketplace)}</font>"
+            ),
         },
         {"tag": "hr"},
     ]
@@ -161,7 +164,8 @@ def _summary_item(snapshot: EcommerceSnapshot) -> dict:
     )
     return {
         "tag": "column_set",
-        "flex_mode": "none",
+        # 窄屏上下堆叠，避免 3:2 分栏把长标题压成多行。
+        "flex_mode": "stretch",
         "background_style": "default",
         "columns": [
             {
@@ -230,6 +234,13 @@ def _price_change_markdown(change: PriceChange) -> str:
 def _promo_change_markdown(change: PriceChange) -> str:
     before = _promo_label(change.previous)
     after = _promo_label(change.current)
+    if before == after:
+        # 文案未变但促销类型变了：只显示文案会变成「X → X」，改标类型。
+        return (
+            f"促销类型：<font color='grey'>{change.previous.promo_type}</font>"
+            f" → **{change.current.promo_type}**\n"
+            f"<font color='grey'>{after}</font>"
+        )
     return f"促销：<font color='grey'>{before}</font> → **{after}**"
 
 

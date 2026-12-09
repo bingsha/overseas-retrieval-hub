@@ -76,6 +76,20 @@ def test_change_card_shows_promo_transition() -> None:
     assert "coupon" in content
 
 
+def test_change_card_shows_promo_type_change_when_text_is_unchanged() -> None:
+    previous = snapshot(promo_type="deal", promo_text="47% off")
+    current = snapshot(promo_type="coupon", promo_text="47% off")
+    card = build_change_card(
+        current,
+        PriceChange(previous=previous, current=current, fields=("promo_type",)),
+    )
+    content = _content(card)
+
+    assert "促销类型" in content
+    assert "deal" in content
+    assert "coupon" in content
+
+
 def test_no_data_card_states_missing_data() -> None:
     card = build_no_data_card("amazon_us", "B0EXAMPLE1", "upstream 503")
     content = _content(card)
@@ -116,7 +130,7 @@ def test_summary_card_handles_missing_prices() -> None:
 
     content = _content(card)
     assert "Example Widget" in content
-    assert "-" in content
+    assert "价格缺失" in content
 
 
 def test_summary_card_for_empty_day() -> None:
@@ -161,6 +175,8 @@ def test_summary_card_uses_two_column_blocks_per_item() -> None:
 
     rows = [element for element in card["elements"] if element["tag"] == "column_set"]
     assert len(rows) == 2
+    # 窄屏改用上下堆叠，避免 3:2 分栏把标题压成多行。
+    assert rows[0]["flex_mode"] == "stretch"
     left, right = rows[0]["columns"]
     assert left["width"] == "weighted"
     assert left["weight"] == 3
@@ -198,13 +214,16 @@ def test_summary_card_truncates_long_title_promo_and_reason() -> None:
 def test_summary_card_escapes_markdown_special_characters() -> None:
     """商品标题里的 markdown 字符必须转义，否则会破坏卡片排版。"""
     card = build_daily_summary_card(
-        [snapshot(title="Deal *50%* <b>[x]</b>")],
+        [snapshot(title="Deal *50%* ~ <b>[x]</b>")],
         day=date(2026, 12, 7),
     )
     content = _content(card)
 
     assert "<b>" not in content
+    assert "*50%*" not in content
     assert "&#42;50%" in content
+    assert "&#126;" in content
+    assert "&sim;" not in content
 
 
 def test_change_card_uses_direction_color_and_action_button() -> None:
