@@ -22,6 +22,13 @@
 - 健康探针告警改为飞书交互卡片，新增 `orh-health-probe --test` 接入验证；
   探测与告警以 `/readyz` 为准，`/healthz` 仅用于存活与版本核对。
 
+### Docs
+
+- 电商数据源核验（2026-12-10）：PA-API 5.0 已由 Creators API 取代，补充联盟
+  API 的 180 天/30 天成交门槛、IP License 与 Agent Terms 限制、24 小时缓存
+  上限，以及卖家运营分析用途不可用的结论；同步更新电商监控设计与成本预算
+  （Keepa €49/月、Rainforest $23/月、DataForSEO 按量）。
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

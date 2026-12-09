@@ -30,7 +30,7 @@
 
 ### 2.2 Provider 插槽（为换源预留）
 
-免费直采与未来付费源实现同一个 provider 接口，换源只改配置，不改路由与服务层。候选付费源及切换口径见 [data-sources.md](data-sources.md) 第 1 节与第 10 节切换触发线。
+免费直采与未来付费源实现同一个 provider 接口，换源只改配置，不改路由与服务层。候选付费源见 [data-sources.md](data-sources.md) 第 1 节，接入检查见第 6 节，切换触发线见本文第 9 节。
 
 获取"页面可见价 + 可解析促销"后，其余字段语义（缺失标注、估算、溯源）对付费源同样适用。
 
@@ -44,6 +44,17 @@
 | 精确到手价 | Prime 会员价、需登录领取的券、购物车结算价 | **否**，需登录态，违反红线 |
 
 多件装（3-pack/5-pack）按整包价记录，并在 `package_count` 注明件数，不做单价比推断。
+
+### 2.4 为什么不用联盟 API 做零成本源
+
+2026-12-10 核验结论（逐条依据见 [data-sources.md](data-sources.md) 第 1.1、1.2 节）：
+
+- **资格不低**：Creators API（PA-API 5.0 后继）要求 Associates 已 final acceptance，且过去 30 天有 ≥10 笔合格联盟销售；新凭证 1 TPS / 8,640 TPD；
+- **用途被禁**：IP License 未经书面批准禁止为聚合、分析、提取、改用途访问，也禁止用于供 Amazon 卖家使用的软件或应用；卖家做竞品分析同时命中两条，不属于“注册下来就能用”；
+- **不能做历史**：Product Advertising Content 缓存上限 24 小时，无法支撑 90 天快照留存；
+- **另有 Agent 条款**：2025-11-27 起对代表用户自动访问 Program Content 的软件提出标识与透明度要求。
+
+因此本模块不接联盟 API；付费切换评估按第 9 节转向商业数据源。SP-API 只覆盖自有店铺，不作为竞品来源。
 
 ## 3. 字段规范
 
@@ -126,6 +137,7 @@ watchlist / API 查询
 |---|---|
 | Amazon ToS 禁止自动化访问（定性风险，降频不能消除） | 内部自用、不转售、不对外展示原始页面内容；保留审计日志；可一键停用直采；上线前部署方书面确认"理解并接受公开页面抓取的条款风险，仅内部使用" |
 | 触发反爬（503/验证码） | 当日熔断不重试；回退当日缓存或上一快照并标 stale；次日自动恢复 |
+| 官方条款更新（如 2025-11-27 新增 Agent Terms、PA-API 5 被 Creators API 取代） | 每季度复核一次条款；新增数据源先过 [data-sources.md](data-sources.md) 第 6 节检查清单；联盟 API 不因“免费”而绕过 License 评估 |
 | 页面结构变动 | 多信号抽取链 + field_status 暴露 + 健康度监控 |
 | 覆盖率波动 | 按 ASIN 度量并明示，不静默丢弃 |
 
@@ -149,14 +161,14 @@ watchlist / API 查询
 
 ## 9. 付费切换触发线
 
-试运行 2～4 周后，满足任一条即启动付费源（Keepa / Rainforest / PA-API 等，见 [data-sources.md](data-sources.md)）评估：
+试运行 2～4 周后，满足任一条即启动付费源（Keepa / Rainforest / DataForSEO 等，见 [data-sources.md](data-sources.md)）评估：
 
 - 天级采集成功率连续 2 周 < 80%；
 - 必填字段完整率连续 2 周 < 90%；
 - 按 ASIN 成功率头部与尾部差 > 30 个百分点；
 - 每周需人工纠错 > 5 次。
 
-成本量级参考（[costs.md](costs.md)）：8 ASIN × 30 天 ≈ 240 次/月，商业 API 约 ¥17～86/月；ASIN 扩大或频率提高后按 watchlist × 频率 × 单价公式重算。
+成本量级参考（[costs.md](costs.md) 第 4 节）：8 ASIN × 30 天 ≈ 240 次/月。DataForSEO 约 $0.36～1.2/月（$50 起充）；Rainforest Hobbyist $23/月；Keepa €49/月起并含历史价格。ASIN 扩大或频率提高后按 watchlist × 频率 × 单价公式重算。
 
 ## 10. 分阶段实施
 
@@ -169,6 +181,6 @@ watchlist / API 查询
 ## 11. 与既有文档的关系
 
 - 端点沿用 [architecture.md](architecture.md) 第 3 节规划的 `/v1/ecommerce/search`，返回信封与错误模型不变；
-- 数据源候选与接入检查清单见 [data-sources.md](data-sources.md) 第 1、6 节；
+- 数据源候选、联盟 API 核验结论与接入检查清单见 [data-sources.md](data-sources.md) 第 1、6 节；预算口径见 [costs.md](costs.md) 第 2、4 节；
 - 需求采集模板见 [ecommerce-intake.md](ecommerce-intake.md)；需求单原文（种子清单与用户原话）为仓库根目录《内部需求单.md》，是否入库由部署方决定，本设计不依赖其存在；
 - 本模块纳入 roadmap 阶段 1 第 5 项"一个电商数据源及一个小型 watchlist"。
