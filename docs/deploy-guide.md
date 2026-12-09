@@ -203,7 +203,7 @@ sudo chmod +x /usr/local/bin/backup-db
 (crontab -l; echo '10 4 * * * /usr/local/bin/backup-db') | crontab -
 ```
 
-**健康探测**（失败推飞书；状态翻转才通知，持续故障每 30 分钟提醒一次，恢复发一条）：
+**健康探测**（失败推飞书交互卡片；状态翻转才通知，持续故障每 30 分钟提醒一次，恢复发一条。探测与告警只使用 `/readyz`；`/healthz` 仍用于容器存活与版本核对，不触发告警）：
 
 ```bash
 sudo install -m 755 deploy/health-probe.sh /usr/local/bin/orh-health-probe
@@ -215,6 +215,9 @@ nano ~/.config/orh/health-probe.env
 # 写入两行（值用单引号包住）：
 # FEISHU_WEBHOOK_URL='https://open.feishu.cn/open-apis/bot/v2/hook/...'
 # FEISHU_SIGNING_SECRET='...'    # 机器人未开启签名校验可省略
+
+# 验证 webhook 与签名：应收到一张蓝色“健康告警接入验证”卡片，不写状态文件
+/usr/local/bin/orh-health-probe --test
 
 # 手动验证状态翻转（健康时应无输出）
 /usr/local/bin/orh-health-probe
