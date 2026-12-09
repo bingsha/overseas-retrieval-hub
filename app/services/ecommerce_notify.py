@@ -153,7 +153,7 @@ def _summary_item(snapshot: EcommerceSnapshot) -> dict:
     left = "\n".join(
         [
             f"**{_display_title(snapshot)}**",
-            f"<font color='grey'>{snapshot.asin} · {_promo_label(snapshot)}</font>",
+            f"<font color='grey'>{_escape_md(snapshot.asin)} · {_promo_label(snapshot)}</font>",
         ]
     )
     right = "\n".join(
@@ -236,11 +236,14 @@ def _promo_change_markdown(change: PriceChange) -> str:
     after = _promo_label(change.current)
     if before == after:
         # 文案未变但促销类型变了：只显示文案会变成「X → X」，改标类型。
-        return (
-            f"促销类型：<font color='grey'>{change.previous.promo_type}</font>"
-            f" → **{change.current.promo_type}**\n"
-            f"<font color='grey'>{after}</font>"
-        )
+        if change.previous.promo_type != change.current.promo_type:
+            return (
+                f"促销类型：<font color='grey'>{change.previous.promo_type}</font>"
+                f" → **{change.current.promo_type}**\n"
+                f"<font color='grey'>{after}</font>"
+            )
+        # 极窄边界：不同文案截断后碰撞成同一标签，避免输出「X → X」。
+        return f"促销：<font color='grey'>{before}</font>（文案有更新）"
     return f"促销：<font color='grey'>{before}</font> → **{after}**"
 
 

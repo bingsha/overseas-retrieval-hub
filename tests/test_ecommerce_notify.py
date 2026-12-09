@@ -214,7 +214,7 @@ def test_summary_card_truncates_long_title_promo_and_reason() -> None:
 def test_summary_card_escapes_markdown_special_characters() -> None:
     """商品标题里的 markdown 字符必须转义，否则会破坏卡片排版。"""
     card = build_daily_summary_card(
-        [snapshot(title="Deal *50%* ~ <b>[x]</b>")],
+        [snapshot(asin="B0*X", title="Deal *50%* ~ <b>[x]</b>")],
         day=date(2026, 12, 7),
     )
     content = _content(card)
@@ -222,6 +222,7 @@ def test_summary_card_escapes_markdown_special_characters() -> None:
     assert "<b>" not in content
     assert "*50%*" not in content
     assert "&#42;50%" in content
+    assert "B0&#42;X" in content
     assert "&#126;" in content
     assert "&sim;" not in content
 
@@ -241,6 +242,42 @@ def test_change_card_uses_direction_color_and_action_button() -> None:
         PriceChange(previous=snapshot(page_price=29.99), current=raised, fields=("page_price",)),
     )
     assert raise_card["header"]["template"] == "red"
+
+
+def test_change_card_handles_price_disappearing() -> None:
+    previous = snapshot(page_price=29.99)
+    current = snapshot(page_price=None)
+    card = build_change_card(
+        current, PriceChange(previous=previous, current=current, fields=("page_price",))
+    )
+    content = _content(card)
+
+    assert "价格缺失" in content
+
+
+def test_change_card_handles_price_appearing() -> None:
+    previous = snapshot(page_price=None)
+    current = snapshot(page_price=19.99)
+    card = build_change_card(
+        current, PriceChange(previous=previous, current=current, fields=("page_price",))
+    )
+    content = _content(card)
+
+    assert "价格：<font color='grey'>无</font>" in content
+    assert "$19.99" in content
+
+
+def test_change_card_avoids_duplicate_promo_text_after_truncation() -> None:
+    previous = snapshot(promo_type="deal", promo_text="A" * 32 + "X")
+    current = snapshot(promo_type="deal", promo_text="A" * 32 + "Y")
+    card = build_change_card(
+        current,
+        PriceChange(previous=previous, current=current, fields=("promo_text",)),
+    )
+    content = _content(card)
+
+    assert "文案有更新" in content
+    assert "促销类型" not in content
 
 
 def test_change_card_handles_zero_previous_price() -> None:
