@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -200,7 +201,8 @@ async def test_upstream_failure_sends_no_data_alert_and_other_items_continue(
         for card in webhook.cards
         if "每日价格汇总" in card["card"]["header"]["title"]["content"]
     )
-    summary_text = summary["card"]["elements"][0]["text"]["content"]
+    # 卡片结构会随排版演进，断言用整卡 JSON，避免绑死某个元素下标。
+    summary_text = json.dumps(summary, ensure_ascii=False)
     # 失败项在汇总中占位，避免被误读为已移出 watchlist。
     assert "B0MISSING1" in summary_text
     assert "无数据" in summary_text

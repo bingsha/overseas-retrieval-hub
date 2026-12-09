@@ -147,3 +147,107 @@ def test_summary_card_with_only_failures() -> None:
 
     assert "B0MISSING1" in content
     assert "无数据" in content
+
+
+def test_summary_card_uses_two_column_blocks_per_item() -> None:
+    """每个商品一个左右分栏块：长标题在左列换行，不挤占右侧价格列。"""
+    card = build_daily_summary_card(
+        [
+            snapshot(asin="B0EXAMPLE1"),
+            snapshot(asin="B0EXAMPLE2", title="Second Widget"),
+        ],
+        day=date(2026, 12, 7),
+    )
+
+    rows = [element for element in card["elements"] if element["tag"] == "column_set"]
+    assert len(rows) == 2
+    left, right = rows[0]["columns"]
+    assert left["width"] == "weighted"
+    assert left["weight"] == 3
+    assert right["weight"] == 2
+    assert right["elements"][0]["text_align"] == "right"
+    assert " | " not in _content(card)
+
+
+def test_summary_card_counts_success_and_failures() -> None:
+    card = build_daily_summary_card(
+        [snapshot()],
+        day=date(2026, 12, 7),
+        failures=[("B0MISSING1", "upstream 503")],
+    )
+    content = _content(card)
+
+    assert "件商品" in content
+    assert "件异常" in content
+
+
+def test_summary_card_truncates_long_title_promo_and_reason() -> None:
+    card = build_daily_summary_card(
+        [snapshot(title="T" * 120, promo_type="deal", promo_text="P" * 120)],
+        day=date(2026, 12, 7),
+        failures=[("B0MISSING1", "R" * 120)],
+    )
+    content = _content(card)
+
+    assert "T" * 120 not in content
+    assert "P" * 120 not in content
+    assert "R" * 120 not in content
+    assert "…" in content
+
+
+def test_summary_card_escapes_markdown_special_characters() -> None:
+    """商品标题里的 markdown 字符必须转义，否则会破坏卡片排版。"""
+    card = build_daily_summary_card(
+        [snapshot(title="Deal *50%* <b>[x]</b>")],
+        day=date(2026, 12, 7),
+    )
+    content = _content(card)
+
+    assert "<b>" not in content
+    assert "&#42;50%" in content
+
+
+def test_change_card_uses_direction_color_and_action_button() -> None:
+    dropped = snapshot(page_price=24.99)
+    drop_card = build_change_card(
+        dropped,
+        PriceChange(previous=snapshot(page_price=29.99), current=dropped, fields=("page_price",)),
+    )
+    assert drop_card["header"]["template"] == "green"
+    assert any(element["tag"] == "action" for element in drop_card["elements"])
+
+    raised = snapshot(page_price=34.99)
+    raise_card = build_change_card(
+        raised,
+        PriceChange(previous=snapshot(page_price=29.99), current=raised, fields=("page_price",)),
+    )
+    assert raise_card["header"]["template"] == "red"
+
+
+def test_change_card_handles_zero_previous_price() -> None:
+    previous = snapshot(page_price=0.0)
+    current = snapshot(page_price=5.0)
+    card = build_change_card(
+        current, PriceChange(previous=previous, current=current, fields=("page_price",))
+    )
+    content = _content(card)
+
+    assert "$0.00" in content
+    assert "$5.00" in content
+
+
+def test_change_card_includes_fetched_at() -> None:
+    previous = snapshot(page_price=29.99)
+    current = snapshot(page_price=24.99)
+    card = build_change_card(
+        current, PriceChange(previous=previous, current=current, fields=("page_price",))
+    )
+
+    assert "2026-12-07 09:00" in _content(card)
+
+
+def test_no_data_card_offers_retry_context() -> None:
+    card = build_no_data_card("amazon_us", "B0EXAMPLE1", "upstream 503")
+
+    assert card["header"]["template"] == "red"
+    assert "下次运行" in _content(card)
