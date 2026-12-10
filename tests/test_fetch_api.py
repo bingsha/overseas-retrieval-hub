@@ -220,12 +220,59 @@ def test_fetch_maps_timeout(settings: Settings, monkeypatch: pytest.MonkeyPatch)
     def page(_request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("too slow")
 
-    monkeypatch.setattr("app.http_client._backoff", _no_backoff)
+    monkeypatch.setattr("app.adapters.web_fetch._backoff", _no_backoff)
     with make_client(settings, monkeypatch, page_handler(page)) as client:
         response = client.get("/v1/fetch", params={"url": FETCH_URL}, headers=AUTH)
 
     assert response.status_code == 504
     assert response.json()["error"]["code"] == "upstream_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("upstream_status", "expected_status", "expected_code"),
+    [
+        (403, 503, "access_blocked"),
+        (451, 503, "access_blocked"),
+        (429, 503, "upstream_rate_limited"),
+        (500, 502, "upstream_unavailable"),
+        (503, 502, "upstream_unavailable"),
+    ],
+)
+def test_fetch_maps_upstream_status(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    upstream_status: int,
+    expected_status: int,
+    expected_code: str,
+) -> None:
+    async def _no_backoff(_attempt: int) -> None:
+        return None
+
+    monkeypatch.setattr("app.adapters.web_fetch._backoff", _no_backoff)
+    with make_client(
+        settings,
+        monkeypatch,
+        page_handler(lambda _request: httpx.Response(upstream_status)),
+    ) as client:
+        response = client.get("/v1/fetch", params={"url": FETCH_URL}, headers=AUTH)
+
+    assert response.status_code == expected_status
+    assert response.json()["error"]["code"] == expected_code
+
+
+def test_fetch_proceeds_when_robots_unreachable(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return html_page(request)
+
+    with make_client(settings, monkeypatch, handler) as client:
+        response = client.get("/v1/fetch", params={"url": FETCH_URL}, headers=AUTH)
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Pinned title"
 
 
 def test_fetch_blocks_anti_bot_page(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:

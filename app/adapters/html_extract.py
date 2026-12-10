@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
+
+from app.adapters.web_utils import parse_datetime
 
 BOILERPLATE_TAGS = (
     "script",
@@ -79,7 +81,7 @@ def extract_html_page(
         _first_text(soup, "link[rel='canonical']", attribute="href"),
         base_url,
     )
-    published_at = _parse_datetime(
+    published_at = parse_datetime(
         _first_text(soup, "meta[property='article:published_time']", attribute="content")
         or _first_text(soup, "meta[name='pubdate']", attribute="content")
         or _optional_str(structured.get("datePublished"))
@@ -178,19 +180,3 @@ def _absolute_http_url(value: str | None, base_url: str) -> str | None:
         return None
     absolute = urljoin(base_url, value)
     return absolute if urlsplit(absolute).scheme in {"http", "https"} else None
-
-
-def _parse_datetime(value: str | None) -> datetime | None:
-    if value is None:
-        return None
-    candidate = value.strip()
-    if not candidate:
-        return None
-    normalised = candidate[:-1] + "+00:00" if candidate.endswith("Z") else candidate
-    try:
-        parsed = datetime.fromisoformat(normalised)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)

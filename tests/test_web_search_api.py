@@ -316,6 +316,68 @@ def test_deepseek_not_configured(settings: Settings, monkeypatch: pytest.MonkeyP
     assert response.json()["error"]["code"] == "server_misconfigured"
 
 
+@pytest.mark.parametrize(
+    ("upstream_status", "expected_status", "expected_code"),
+    [
+        (401, 503, "server_misconfigured"),
+        (402, 503, "server_misconfigured"),
+        (403, 503, "access_blocked"),
+        (404, 404, "not_found"),
+        (429, 503, "upstream_rate_limited"),
+        (504, 504, "upstream_unavailable"),
+        (500, 502, "upstream_unavailable"),
+    ],
+)
+def test_deepseek_maps_upstream_status(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    upstream_status: int,
+    expected_status: int,
+    expected_code: str,
+) -> None:
+    async def _no_backoff(_attempt: int) -> None:
+        return None
+
+    monkeypatch.setattr("app.adapters.deepseek_search._backoff", _no_backoff)
+    with make_client(
+        deepseek_settings(settings), monkeypatch, _status_handler(upstream_status)
+    ) as client:
+        response = client.get(
+            "/v1/web/search",
+            params={"provider": "deepseek", "query": "deepseek v4"},
+            headers=AUTH,
+        )
+
+    assert response.status_code == expected_status
+    assert response.json()["error"]["code"] == expected_code
+
+
+def _status_handler(status: int) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"error": {"message": "upstream"}})
+
+    return handler
+
+
+def test_deepseek_missing_result_title_is_parse_failed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {"results": [{"url": "https://example.com/deepseek-v4"}]}
+    with make_client(
+        deepseek_settings(settings),
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=payload),
+    ) as client:
+        response = client.get(
+            "/v1/web/search",
+            params={"provider": "deepseek", "query": "deepseek v4"},
+            headers=AUTH,
+        )
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "parse_failed"
+
+
 def test_web_search_hits_cache(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
 

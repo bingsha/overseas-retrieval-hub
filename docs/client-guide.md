@@ -125,6 +125,8 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 
 `provider` 支持 `searxng`（需配置 `SEARXNG_BASE_URL`）与 `deepseek`（需配置 `DEEPSEEK_API_KEY`）；`query` 最长 128 字符，`limit` 取值 1–50。结果是发现层：保留 `title`、`url`、`snippet`、`summary`、`published_at`、`source_url`、`fetched_at` 与上游排序信号，不承诺价格、版本号等结构化真值。空结果返回 `results: []` 与 `reason`，不要当上游故障重试。
 
+上游差异：`searxng` 只取第一页结果（通常约 20 条），`limit` 大于首页条数时静默少返回；`deepseek` 用 `count` 精确控制条数。`language` 在 `deepseek` 下以 `lang:` 算子附加到查询，query 接近 128 字符上限时会省略该算子（不截断查询本身）。
+
 ### 3.10 受控页面抓取
 
 ```bash
@@ -132,7 +134,7 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "$RETRIEVAL_BASE_URL/v1/fetch?url=https%3A%2F%2Fexample.com%2F"
 ```
 
-只接受 http/https 公网地址与 80/443 端口；拒绝 localhost、私网、链路本地、metadata 地址与带用户名/密码的 URL。抓取遵守 robots.txt，最多 3 跳重定向，响应按 `FETCH_MAX_BYTES` 截断并标 `truncated`，正文按 `FETCH_MAX_TEXT_CHARS` 截断。返回 `text`、`text_chars`、`content_hash`、`canonical_url`、`content_type`、`final_url` 与 `fetched_at`。404 返回 `not_found`，超时返回 `upstream_unavailable`，反爬/JS 校验页返回 `access_blocked`，无正文或导航壳返回 `parse_failed`；不要把这些当成“成功但空”。
+只接受 http/https 公网地址与 80/443 端口；拒绝 localhost、私网、链路本地、metadata 地址与带用户名/密码的 URL。抓取遵守 robots.txt（robots 不可达时 fail-open 并记日志），最多 3 跳重定向——允许 https 与 http 之间互跳，每一跳都重新做 SSRF 校验；响应按 `FETCH_MAX_BYTES` 截断并标 `truncated`，正文按 `FETCH_MAX_TEXT_CHARS` 截断。返回 `text`、`text_chars`、`content_hash`、`canonical_url`、`content_type`、`final_url` 与 `fetched_at`。404 返回 `not_found`，超时返回 `upstream_unavailable`，反爬/JS 校验页返回 `access_blocked`，无正文或导航壳返回 `parse_failed`；不要把这些当成"成功但空"。
 
 ## 4. 响应约定与错误处理
 

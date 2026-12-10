@@ -23,6 +23,9 @@ from app.errors import ApiError, ErrorCode
 ALLOWED_SCHEMES = frozenset({"http", "https"})
 DEFAULT_PORTS = {"http": 80, "https": 443}
 ALLOWED_PORTS = frozenset({80, 443})
+# Python 3.12 的 ``is_global`` 尚不把 CGNAT 段判为非公网（3.13 起修复），
+# 这里显式拒绝以覆盖 requires-python >= 3.12 的部署。
+CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 
 
 @dataclass(frozen=True)
@@ -170,7 +173,7 @@ def _ensure_global(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> No
     candidate = address
     if isinstance(candidate, ipaddress.IPv6Address) and candidate.ipv4_mapped is not None:
         candidate = candidate.ipv4_mapped
-    if not candidate.is_global:
+    if candidate in CGNAT_NETWORK or not candidate.is_global:
         raise ApiError(
             400,
             ErrorCode.INVALID_REQUEST,

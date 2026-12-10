@@ -27,6 +27,7 @@ def test_validate_normalises_default_path_and_scheme() -> None:
         "http://127.0.0.1/",
         "http://10.0.0.1/",
         "http://169.254.169.254/latest/meta-data/",
+        "http://100.64.0.1/admin",
         "http://[::1]/",
         "http://[::ffff:127.0.0.1]/",
         "https://example.com:8443/",
