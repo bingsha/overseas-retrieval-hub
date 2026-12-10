@@ -1,0 +1,333 @@
+"""`/v1/web/search` 接口测试：provider 选择、缓存、空结果与上游错误映射。"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from app.config import Settings
+from app.main import create_app
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+AUTH = {"Authorization": "Bearer test-token"}
+SEARCH_PARAMS = {"provider": "searxng", "query": "searxng json api", "language": "en", "limit": "5"}
+
+SEARXNG_RESPONSE = {
+    "query": "searxng json api",
+    "results": [
+        {
+            "title": "Search API — SearXNG Documentation",
+            "url": "https://docs.searxng.org/dev/search_api.html",
+            "content": "SearXNG can return JSON when the format parameter is enabled.",
+            "engine": "duckduckgo",
+            "engines": ["duckduckgo", "google"],
+            "score": 3.5,
+            "publishedDate": "2026-05-01T00:00:00+00:00",
+        },
+        {
+            "title": "SearXNG settings",
+            "url": "https://docs.searxng.org/admin/settings.html",
+            "content": "Enable the json format in settings.yml.",
+        },
+    ],
+}
+
+DEEPSEEK_RESPONSE = {
+    "results": [
+        {
+            "rerank_score": 2.4,
+            "title": "DeepSeek V4 model released",
+            "url": "https://example.com/deepseek-v4",
+            "snippet": "DeepSeek V4 is now available.",
+            "summary": "DeepSeek has released the V4 model with tool calling.",
+            "content": "",
+            "site_name": "Example News",
+            "site_icon": "https://example.com/favicon.ico",
+            "date": "2026-06-01T00:00:00+00:00",
+            "authority": 3,
+        }
+    ]
+}
+
+
+def make_client(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> TestClient:
+    def build(_settings: Settings) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr("app.main.build_http_client", build)
+    return TestClient(create_app(settings))
+
+
+def searx_settings(settings: Settings) -> Settings:
+    return settings.model_copy(update={"searxng_base_url": "http://searx.local"})
+
+
+def deepseek_settings(settings: Settings) -> Settings:
+    return settings.model_copy(
+        update={
+            "deepseek_base_url": "https://api.deepseek.test",
+            "deepseek_api_key": SecretStr("ds-key"),
+        }
+    )
+
+
+@pytest.fixture
+def searx_client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    with make_client(
+        searx_settings(settings),
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=SEARXNG_RESPONSE),
+    ) as client:
+        yield client
+
+
+def test_searxng_search_returns_results(searx_client: TestClient) -> None:
+    response = searx_client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["query"] == {
+        "provider": "searxng",
+        "query": "searxng json api",
+        "language": "en",
+        "limit": 5,
+    }
+    assert body["sources"] == [{"name": "searxng", "status": "ok", "error": None}]
+    assert body["reason"] is None
+    assert len(body["results"]) == 2
+
+    first = body["results"][0]
+    assert first["source"] == "searxng"
+    assert first["url"] == "https://docs.searxng.org/dev/search_api.html"
+    assert first["source_url"] == first["url"]
+    assert first["snippet"].startswith("SearXNG can return JSON")
+    assert first["published_at"] == "2026-05-01T00:00:00Z"
+    assert first["metadata"]["engines"] == ["duckduckgo", "google"]
+    assert first["metadata"]["score"] == 3.5
+    assert first["cached"] is False
+
+
+def test_searxng_request_forwards_language_and_trims_limit(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=SEARXNG_RESPONSE)
+
+    with make_client(searx_settings(settings), monkeypatch, handler) as client:
+        response = client.get(
+            "/v1/web/search", params={**SEARCH_PARAMS, "limit": "1"}, headers=AUTH
+        )
+
+    assert response.status_code == 200
+    assert len(response.json()["results"]) == 1
+    assert seen[0].url.params["q"] == "searxng json api"
+    assert seen[0].url.params["language"] == "en"
+    assert seen[0].url.params["format"] == "json"
+
+
+def test_deepseek_search_maps_provider_fields(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=DEEPSEEK_RESPONSE)
+
+    params = {"provider": "deepseek", "query": "deepseek v4", "language": "en", "limit": "5"}
+    with make_client(deepseek_settings(settings), monkeypatch, handler) as client:
+        response = client.get("/v1/web/search", params=params, headers=AUTH)
+
+    assert response.status_code == 200
+    first = response.json()["results"][0]
+    assert first["source"] == "deepseek"
+    assert first["summary"].startswith("DeepSeek has released")
+    assert first["metadata"]["authority"] == 3
+    assert first["metadata"]["rerank_score"] == 2.4
+    assert first["metadata"]["site_name"] == "Example News"
+
+    assert seen[0].method == "POST"
+    assert seen[0].headers["authorization"] == "Bearer ds-key"
+    payload = json.loads(seen[0].content)
+    assert payload == {"query": "deepseek v4 lang:en", "count": 5, "need_content": False}
+
+
+def test_web_search_requires_token(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    with make_client(
+        searx_settings(settings),
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=SEARXNG_RESPONSE),
+    ) as client:
+        response = client.get("/v1/web/search", params=SEARCH_PARAMS)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+
+
+def test_web_search_rejects_unknown_provider(searx_client: TestClient) -> None:
+    response = searx_client.get(
+        "/v1/web/search",
+        params={**SEARCH_PARAMS, "provider": "google"},
+        headers=AUTH,
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_web_search_requires_query(searx_client: TestClient) -> None:
+    response = searx_client.get(
+        "/v1/web/search",
+        params={"provider": "searxng"},
+        headers=AUTH,
+    )
+
+    assert response.status_code == 422
+    assert "query" in response.json()["error"]["message"]
+
+
+def test_web_search_rejects_invalid_language(searx_client: TestClient) -> None:
+    response = searx_client.get(
+        "/v1/web/search",
+        params={**SEARCH_PARAMS, "language": "english!"},
+        headers=AUTH,
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_web_search_empty_results_have_reason(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        searx_settings(settings),
+        monkeypatch,
+        lambda _request: httpx.Response(200, json={"results": []}),
+    ) as client:
+        response = client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["results"] == []
+    assert body["reason"]
+
+
+def test_searxng_missing_results_field_is_parse_failed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        searx_settings(settings),
+        monkeypatch,
+        lambda _request: httpx.Response(200, json={"query": "x"}),
+    ) as client:
+        response = client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "parse_failed"
+
+
+def test_searxng_missing_result_title_is_parse_failed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {"results": [{"url": "https://example.com"}]}
+    with make_client(
+        searx_settings(settings),
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=payload),
+    ) as client:
+        response = client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "parse_failed"
+
+
+def test_searxng_non_json_response_is_parse_failed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        searx_settings(settings),
+        monkeypatch,
+        lambda _request: httpx.Response(
+            200, text="<html>json format disabled</html>", headers={"content-type": "text/html"}
+        ),
+    ) as client:
+        response = client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "parse_failed"
+
+
+def test_searxng_rate_limit_is_mapped(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _no_backoff(_attempt: int) -> None:
+        return None
+
+    monkeypatch.setattr("app.http_client._backoff", _no_backoff)
+    with make_client(
+        searx_settings(settings),
+        monkeypatch,
+        lambda _request: httpx.Response(429, json={"error": "slow down"}),
+    ) as client:
+        response = client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "upstream_rate_limited"
+
+
+def test_searxng_not_configured(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=SEARXNG_RESPONSE),
+    ) as client:
+        response = client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "server_misconfigured"
+
+
+def test_deepseek_not_configured(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=DEEPSEEK_RESPONSE),
+    ) as client:
+        response = client.get(
+            "/v1/web/search",
+            params={"provider": "deepseek", "query": "deepseek"},
+            headers=AUTH,
+        )
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "server_misconfigured"
+
+
+def test_web_search_hits_cache(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, json=SEARXNG_RESPONSE)
+
+    with make_client(searx_settings(settings), monkeypatch, handler) as client:
+        first = client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+        second = client.get("/v1/web/search", params=SEARCH_PARAMS, headers=AUTH)
+
+    assert first.json()["results"][0]["cached"] is False
+    assert second.json()["results"][0]["cached"] is True
+    assert second.json()["results"][0]["fetched_at"] == (first.json()["results"][0]["fetched_at"])
+    assert len(calls) == 1

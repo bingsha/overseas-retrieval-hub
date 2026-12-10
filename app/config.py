@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     openalex_base_url: str = "https://api.openalex.org"
     openalex_mailto: str = ""
     amazon_base_url: str = "https://www.amazon.com"
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_api_key: SecretStr = Field(default=SecretStr(""), alias="DEEPSEEK_API_KEY")
     watchlist_path: Path = Path("./config/watchlists.yaml")
     lark_webhook_url: SecretStr = Field(default=SecretStr(""), alias="LARK_WEBHOOK_URL")
     sqlite_path: Path = Path("./data/retrieval.db")
@@ -43,6 +45,9 @@ class Settings(BaseSettings):
     searxng_base_url: str | None = None
     http_timeout_seconds: float = Field(default=20.0, gt=0)
     fetch_concurrency: int = Field(default=2, ge=1, le=8)
+    fetch_max_bytes: int = Field(default=2_000_000, ge=1024)
+    fetch_max_text_chars: int = Field(default=20_000, ge=200)
+    fetch_min_text_chars: int = Field(default=200, ge=0)
     log_level: str = "INFO"
 
     @field_validator("log_level")

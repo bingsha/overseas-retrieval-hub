@@ -13,8 +13,10 @@ from app.config import Settings
 from app.errors import ApiError, ErrorCode
 from app.rate_limit import CallerRateLimiter, UpstreamLimiter
 from app.services.ecommerce import EcommerceService, build_ecommerce_service
+from app.services.fetch import FetchService, build_fetch_service
 from app.services.oss import OssService, build_oss_service
 from app.services.scholar import ScholarService, build_scholar_service
+from app.services.web import WebSearchService, build_web_search_service
 from app.store.cache import CacheStore
 
 
@@ -56,6 +58,25 @@ def get_ecommerce_service(request: Request) -> EcommerceService:
         cache=get_cache_store(request),
         limiter=get_upstream_limiter(request),
         breaker=request.app.state.ecommerce_breaker,
+        robots_cache=request.app.state.robots_cache,
+    )
+
+
+def get_web_search_service(request: Request) -> WebSearchService:
+    return build_web_search_service(
+        request.app.state.http_client,
+        get_settings(request),
+        cache=get_cache_store(request),
+        limiter=get_upstream_limiter(request),
+    )
+
+
+def get_fetch_service(request: Request) -> FetchService:
+    return build_fetch_service(
+        request.app.state.http_client,
+        get_settings(request),
+        cache=get_cache_store(request),
+        limiter=get_upstream_limiter(request),
         robots_cache=request.app.state.robots_cache,
     )
 

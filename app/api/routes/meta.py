@@ -11,6 +11,7 @@ from app.api.routes.ecommerce import SUPPORTED_PROVIDERS as ECOMMERCE_PROVIDERS
 from app.api.routes.oss import GITHUB_KINDS
 from app.api.routes.oss import SUPPORTED_PROVIDERS as OSS_PROVIDERS
 from app.api.routes.scholar import SUPPORTED_PROVIDERS as SCHOLAR_PROVIDERS
+from app.api.routes.web import SUPPORTED_PROVIDERS as WEB_PROVIDERS
 from app.models.meta import ApiMetaResponse, EndpointSpec, ParamSpec
 
 # 契约版本与服务版本解耦：仅在客户端需要感知的变更（S2 弃用/语义变化、S3）
@@ -48,6 +49,17 @@ _ECOMMERCE_PARAMS = [
     ParamSpec(name="refresh"),
 ]
 
+_WEB_SEARCH_PARAMS = [
+    ParamSpec(name="provider", enum=sorted(WEB_PROVIDERS)),
+    ParamSpec(name="query", required=True),
+    ParamSpec(name="language"),
+    ParamSpec(name="limit"),
+]
+
+_FETCH_PARAMS = [
+    ParamSpec(name="url", required=True),
+]
+
 
 @router.get(
     "/v1/meta",
@@ -64,5 +76,7 @@ async def api_meta() -> ApiMetaResponse:
             EndpointSpec(path="/v1/oss/search", params=_OSS_PARAMS),
             EndpointSpec(path="/v1/scholar/search", params=_SCHOLAR_PARAMS),
             EndpointSpec(path="/v1/ecommerce/search", params=_ECOMMERCE_PARAMS),
+            EndpointSpec(path="/v1/web/search", params=_WEB_SEARCH_PARAMS),
+            EndpointSpec(path="/v1/fetch", params=_FETCH_PARAMS),
         ],
     )

@@ -8,6 +8,8 @@ service:
 http:
   timeout_seconds_env: HTTP_TIMEOUT_SECONDS
   max_redirects: 3
+  max_bytes_env: FETCH_MAX_BYTES
+  max_text_chars_env: FETCH_MAX_TEXT_CHARS
   allowed_schemes:
     - https
     - http
@@ -68,6 +70,11 @@ sources:
   searxng:
     enabled: false
     base_url_env: SEARXNG_BASE_URL
+
+  deepseek_search:
+    enabled: false
+    base_url: https://api.deepseek.com
+    api_key_env: DEEPSEEK_API_KEY
 
   managed_search:
     enabled: false

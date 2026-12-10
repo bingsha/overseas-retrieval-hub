@@ -43,6 +43,8 @@
 - HTTPX 抓取、Trafilatura 正文清洗、canonical URL 与内容哈希；
 - SSRF 防护、大小限制、重定向检查和调用方限流。
 
+> 2026-12-10 已落地：`/v1/web/search`（SearXNG + DeepSeek Search）与 `/v1/fetch`（SSRF 防护、robots、字节/正文/重定向上限、canonical 与内容哈希）。正文提取当前使用 BeautifulSoup + 标准库解析器，Trafilatura 作为后续可选替换；托管搜索故障切换尚未自动编排，需显式指定 `provider`。
+
 验收重点：
 
 - 搜索响应明确记录实际上游、查询语言和地区；
