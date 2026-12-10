@@ -152,6 +152,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - [成本估算与成本控制](docs/costs.md)
 - [实施路线与验收标准](docs/roadmap.md)
 - [电商竞品价格监控设计](docs/ecommerce-monitoring.md)
+- [亚马逊取价加固设计（M4）](docs/amazon-price-hardening.md)
 
 配置样例位于 `config/`，三类场景的评测样例位于 `evals/`。真实密钥只放在本地 `.env`，不要提交到 Git。
 
