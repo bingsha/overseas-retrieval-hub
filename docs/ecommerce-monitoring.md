@@ -168,7 +168,7 @@ watchlist / API 查询
 - 按 ASIN 成功率头部与尾部差 > 30 个百分点；
 - 每周需人工纠错 > 5 次。
 
-成本量级参考（[costs.md](costs.md) 第 4 节）：以 若干 ASIN 日更计，约 240 次/月。DataForSEO 约 $0.36～1.2/月（$50 起充）；Rainforest Hobbyist $23/月；Keepa €49/月起并含历史价格。ASIN 扩大或频率提高后按 watchlist × 频率 × 单价公式重算。
+成本量级参考（[costs.md](costs.md) 第 4 节）：以若干 ASIN 日更计，约 240 次/月。DataForSEO 约 $0.36～1.2/月（$50 起充）；Rainforest Hobbyist $23/月；Keepa €49/月起并含历史价格。ASIN 扩大或频率提高后按 watchlist × 频率 × 单价公式重算。
 
 ## 10. 分阶段实施
 
