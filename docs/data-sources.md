@@ -82,7 +82,7 @@ DOI 应先规范化大小写、URL 前缀和空白；预印本与正式发表版
 
 可从 Brave Search API、Tavily、Exa、SerpApi 或其他合规服务中按当前套餐选择。不要默认依赖已退役的 Bing Search APIs。统一设置查询语言、地区和时间范围，并记录实际上游，避免不同模型得到不可比较的结果。
 
-当前已接入 DeepSeek Search API（`provider=deepseek`，`POST https://api.deepseek.com/v1/tools/search`）：按成功请求计费（$0.75/1000 次），返回 `title`、`url`、`snippet`、`summary`、`date`、`authority` 与 `rerank_score`。基准显示它适合“找到官方页面”，不适合替代结构化 API；电商价格链路不要使用。详见 [baseline-2026-12-10.md](baseline-2026-12-10.md) 第 8 节。
+当前已接入 DeepSeek Search API（`provider=deepseek`，`POST https://api.deepseek.com/v1/tools/search`）：按成功请求计费（$0.75/1000 次），官方契约返回 `title`、`url`、`snippet`、`summary`、`date`、`authority` 与 `rerank_score`；注意 Run B 经 DSH 插件实测只见 `url/title/snippet/summary/date`（见 baseline §8.5.1），适配器对 `authority`/`rerank_score` 缺失按 `null` 容忍。基准显示它适合“找到官方页面”，不适合替代结构化 API；电商价格链路不要使用。详见 [baseline-2026-12-10.md](baseline-2026-12-10.md) 第 8 节。
 
 ### 抓取与清洗
 

@@ -378,6 +378,56 @@ def test_deepseek_missing_result_title_is_parse_failed(
     assert response.json()["error"]["code"] == "parse_failed"
 
 
+def test_deepseek_drops_lang_operator_near_query_cap(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=DEEPSEEK_RESPONSE)
+
+    query_120 = "alpha" * 24  # 恰好 120 字符，8 字符的 " lang:en" 后缀仍能放下
+    query_121 = query_120 + "a"
+    with make_client(deepseek_settings(settings), monkeypatch, handler) as client:
+        boundary = client.get(
+            "/v1/web/search",
+            params={"provider": "deepseek", "query": query_120, "language": "en-US"},
+            headers=AUTH,
+        )
+        over_cap = client.get(
+            "/v1/web/search",
+            params={"provider": "deepseek", "query": query_121, "language": "en-US"},
+            headers=AUTH,
+        )
+
+    assert boundary.status_code == 200
+    assert over_cap.status_code == 200
+    assert json.loads(seen[0].content)["query"] == f"{query_120} lang:en"
+    assert json.loads(seen[1].content)["query"] == query_121
+
+
+def test_web_search_normalises_language_case(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=SEARXNG_RESPONSE)
+
+    with make_client(searx_settings(settings), monkeypatch, handler) as client:
+        response = client.get(
+            "/v1/web/search",
+            params={**SEARCH_PARAMS, "language": "EN"},
+            headers=AUTH,
+        )
+
+    assert response.status_code == 200
+    assert response.json()["query"]["language"] == "en"
+    assert seen[0].url.params["language"] == "en"
+
+
 def test_web_search_hits_cache(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
 

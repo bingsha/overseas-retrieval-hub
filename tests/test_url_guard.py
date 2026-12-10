@@ -80,8 +80,11 @@ async def test_resolve_handles_ipv6_literal() -> None:
 
 
 async def test_resolve_rejects_non_public_ipv6_literal() -> None:
-    with pytest.raises(ApiError):
+    with pytest.raises(ApiError) as excinfo:
         await resolve_public_target("http://[2001:db8::1]/")
+
+    assert excinfo.value.status_code == 400
+    assert excinfo.value.code == "invalid_request"
 
 
 async def test_dns_failure_is_upstream_error(monkeypatch: pytest.MonkeyPatch) -> None:

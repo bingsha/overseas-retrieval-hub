@@ -90,7 +90,7 @@ async def fetch_page(
 def _normalise_language(value: str | None) -> str | None:
     if value is None:
         return None
-    normalised = value.strip()
+    normalised = value.strip().lower()
     if not normalised:
         return None
     if not LANGUAGE_PATTERN.fullmatch(normalised):

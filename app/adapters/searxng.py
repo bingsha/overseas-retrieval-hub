@@ -77,9 +77,7 @@ class SearxngAdapter:
         raw_results = require_list(payload, source=SOURCE)
 
         fetched_at = datetime.now(UTC)
-        results = [
-            self._to_result(raw, fetched_at=fetched_at, search_url=url) for raw in raw_results
-        ]
+        results = [self._to_result(raw, fetched_at=fetched_at) for raw in raw_results]
         return results[:limit]
 
     @staticmethod
@@ -137,12 +135,7 @@ class SearxngAdapter:
         return payload
 
     @staticmethod
-    def _to_result(
-        raw: object,
-        *,
-        fetched_at: datetime,
-        search_url: str,
-    ) -> WebSearchResult:
+    def _to_result(raw: object, *, fetched_at: datetime) -> WebSearchResult:
         if not isinstance(raw, dict):
             raise ApiError(
                 502,

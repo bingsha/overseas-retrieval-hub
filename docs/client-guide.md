@@ -123,7 +123,7 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "$RETRIEVAL_BASE_URL/v1/web/search?provider=searxng&query=retrieval%20augmented%20generation&language=en&limit=10"
 ```
 
-`provider` 支持 `searxng`（需配置 `SEARXNG_BASE_URL`）与 `deepseek`（需配置 `DEEPSEEK_API_KEY`）；`query` 最长 128 字符，`limit` 取值 1–50。结果是发现层：保留 `title`、`url`、`snippet`、`summary`、`published_at`、`source_url`、`fetched_at` 与上游排序信号，不承诺价格、版本号等结构化真值。空结果返回 `results: []` 与 `reason`，不要当上游故障重试。
+`provider` 支持 `searxng`（需配置 `SEARXNG_BASE_URL`）与 `deepseek`（需配置 `DEEPSEEK_API_KEY`）；`query` 最长 128 字符，`limit` 取值 1–50。`language` 接受主语言码加可选地区码两段（如 `en`、`zh-CN`，大小写不敏感，服务端归一为小写），三段以上的 BCP-47 标签会被 400 拒绝。结果是发现层：保留 `title`、`url`、`snippet`、`summary`、`published_at`、`source_url`、`fetched_at` 与上游排序信号，不承诺价格、版本号等结构化真值。空结果返回 `results: []` 与 `reason`，不要当上游故障重试。
 
 上游差异：`searxng` 只取第一页结果（通常约 20 条），`limit` 大于首页条数时静默少返回；`deepseek` 用 `count` 精确控制条数。`language` 在 `deepseek` 下以 `lang:` 算子附加到查询，query 接近 128 字符上限时会省略该算子（不截断查询本身）。
 
