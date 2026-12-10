@@ -21,7 +21,7 @@ metadata:
 
 ## 2. 异步与阻塞
 
-本仓跑在 小型 上，**一个阻塞调用就能拖垮整个进程**：
+本仓跑在资源受限的小型 VPS 上，**一个阻塞调用就能拖垮整个进程**：
 
 - 禁止在 `async def` 里做同步阻塞 IO（`requests`、`sqlite3`、`time.sleep`、大文件读写）。
 - `sqlite3` 是同步库：要么用 `anyio.to_thread.run_sync` / `run_in_threadpool` 包起来，要么换 `aiosqlite`，二选一并写进 `app/AGENTS.md` 的「数据」小节。

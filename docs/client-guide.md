@@ -36,7 +36,7 @@ curl -fsS "$RETRIEVAL_BASE_URL/readyz"
 curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" "$RETRIEVAL_BASE_URL/v1/health"
 ```
 
-若 `/readyz` 返回 503，先按 [deploy-guide.md](deploy-guide.md) 第 9 节排查，不要继续接客户端。
+若 `/readyz` 返回 503，先按 [self-hosting.md](self-hosting.md) 第 9 节排查，不要继续接客户端。
 
 ## 3. 端点速查
 
@@ -114,7 +114,7 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "$RETRIEVAL_BASE_URL/v1/ecommerce/search?provider=amazon_page&marketplace=amazon_us&asin=B0EXAMPLE1"
 ```
 
-仅支持 `provider=amazon_page` 与 `marketplace=amazon_us`；`asin` 为 10 位字母数字。返回页面可见价、划线价、促销与估算到手价，缺失字段为 `null` 并在 `field_status` 标注；`refresh=true` 可绕过当日缓存，失败时回退旧快照并标 `stale`。上游反爬返回 503 `robots_blocked`（不要重试），限流/超时按 5xx 规则处理。字段与缓存语义见 [ecommerce-monitoring.md](ecommerce-monitoring.md) 第 3 节。
+仅支持 `provider=amazon_page` 与 `marketplace=amazon_us`；`asin` 为 10 位字母数字。返回页面可见价、划线价、促销与估算到手价，缺失字段为 `null` 并在 `field_status` 标注；`refresh=true` 可绕过当日缓存，失败时回退旧快照并标 `stale`。robots.txt 禁止抓取的路径返回 503 `robots_blocked`；上游 503 或疑似验证码返回 503 `upstream_unavailable` 并当日熔断，两者都不要重试；429 与网络超时按 5xx 规则处理。字段与缓存语义见 [ecommerce-monitoring.md](ecommerce-monitoring.md) 第 3 节。
 
 ### 3.9 通用网页发现
 

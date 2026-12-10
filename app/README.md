@@ -18,4 +18,4 @@ app/
 └── main.py       # 应用工厂、request_id 中间件、错误映射
 ```
 
-启动与端点说明见 [README.md](../README.md)。后续按 [实施路线](../docs/roadmap.md) 增加电商与其余学术数据源适配器。
+启动与端点说明见 [README.md](../README.md)。后续按 [实施路线](../docs/roadmap.md) 增加其余学术数据源适配器与 `/v1/rag/query`。

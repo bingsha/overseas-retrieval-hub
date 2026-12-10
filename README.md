@@ -1,6 +1,6 @@
 # Overseas Retrieval Hub
 
-面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台已有的 小型 海外 VPS 上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
+面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台资源受限的小型海外 VPS（约 1～2 GB 内存）上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
 > 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询、OpenAlex 学术检索、Amazon 公开页价格快照（当日缓存 + 当日熔断）、watchlist 每日任务（快照留存 90 天、变更检测、飞书提醒与汇总）、通用网页发现（SearXNG / DeepSeek Search）与受控页面抓取（SSRF 防护、robots、正文提取）；其余学术数据源与 `/v1/rag/query` 尚未实现。
 
@@ -74,7 +74,7 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 - 命中缓存时结果带 `cached: true`，`fetched_at` 保持原始抓取时间；条目过期且上游 429/5xx/超时时返回旧值，并同时标 `cached: true` 与 `stale: true`。404 与解析错误不会用旧值掩盖。
 - 除 `/healthz` 外的端点默认限流 60 次/分钟（`RATE_LIMIT_PER_MINUTE`），超限返回 429 与 `Retry-After`；上游调用另有按 provider 的令牌桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`）。
 - `CACHE_ENABLED=false` 可关闭缓存，`0` 可关闭对应限流。
-- 同一个 SQLite 文件还保存 `jobs` 任务表，作为未来国内计算面 worker 的契约：幂等键、租约、重试次数与结果字段均已定义（见 [architecture.md](docs/architecture.md) 6.2 节）；worker 以拉取方式工作，不需要公网入站端口或独立域名。
+- 同一个 SQLite 文件还保存 `jobs` 任务表，作为未来独立计算面 worker 的契约：幂等键、租约、重试次数与结果字段均已定义（见 [architecture.md](docs/architecture.md) 6.2 节）；worker 以拉取方式工作，不需要公网入站端口或独立域名。
 
 ### 电商 watchlist 每日任务（M2）
 
@@ -102,7 +102,7 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 
 ## VPS 试运行
 
-当前实现可在目标 小型 VPS 上做小范围试运行，但不建议直接作为公网生产服务暴露。
+当前实现可在小型 VPS（约 1～2 GB 内存）上做小范围试运行，但不建议直接作为公网生产服务暴露。完整步骤见[自托管部署指南](docs/self-hosting.md)。
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
@@ -137,14 +137,13 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
            └─ SQLite：缓存、任务、FTS5、可选 sqlite-vec
 ```
 
-上述端点是设计目标，不代表当前已经提供这些接口。
+上图中除 `/v1/rag/query` 外均已实现；端点参数与枚举以 `GET /v1/meta` 为准。
 
 ## 文档导航
 
 - [版本变更记录](CHANGELOG.md)
 - [架构与资源约束](docs/architecture.md)
-- [部署形态与演进路线](docs/deployment.md)
-- [VPS 部署操作手册](docs/deploy-guide.md)
+- [自托管部署指南](docs/self-hosting.md)
 - [客户端接入与使用指南](docs/client-guide.md)
 - [跨境电商需求采集指南](docs/ecommerce-intake.md)
 - [学术研究需求采集指南](docs/academic-intake.md)
@@ -162,8 +161,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 | 档位 | 新增月成本 | 适用范围 |
 |---|---:|---|
-| 验证版 | ¥0～100 | 免费官方 API、私有 SearXNG、SQLite，电商仅做低量验证 |
-| 低量实用版 | ¥100～500 | 增加低量电商结构化数据和少量托管搜索 |
+| 验证版 | ¥0～170 | 免费官方 API、私有 SearXNG、SQLite，电商按量验证 |
+| 低量实用版 | ¥170～500 | 电商 watchlist 日更，叠加历史价格或更高额度套餐 |
 | 稳定商用版 | ¥500～2000+ | 更高调用量、月度数据套餐和搜索故障切换 |
 
 电商数据调用量通常是最大的成本变量，购买前必须核对实时价格、套餐限制、缓存和展示条款。
@@ -181,7 +180,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ├─ evals/                    # 电商、开源、学术评测样例
 ├─ tests/                    # 应用测试与 skill 规范、覆盖率门禁单测
 ├─ .agents/
-│  ├─ skills/                # 15 个流程与规则资产 skill，按需加载
+│  ├─ skills/                # 16 个流程与规则资产 skill，按需加载
 │  └─ scripts/               # secret_scan.py、coverage_gate.py、check_version.py
 ├─ .github/workflows/        # CI：lint、测试、覆盖率门禁与 gitleaks 扫描
 ├─ pyproject.toml            # ruff / pytest / coverage 配置
@@ -198,7 +197,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 |---|---|---|
 | `AGENTS.md` | 项目地图、12 条成对硬规则、3 张决策表、2 个编号流程 | 每次会话常驻（约 110 行） |
 | `app/AGENTS.md` | FastAPI 实现层约束：分层、超时重试、SQLite、日志、测试 | 支持目录级指令的 agent 进入 `app/` 时自动加载，其余需手动指定 |
-| `.agents/skills/` | 15 个 skill，遵循 [Agent Skills 规范](https://agentskills.io/specification)：`name` 与目录同名、`description` ≤1024 字符、正文 <500 行 | 按 `description` 触发或显式调用 |
+| `.agents/skills/` | 16 个 skill，遵循 [Agent Skills 规范](https://agentskills.io/specification)：`name` 与目录同名、`description` ≤1024 字符、正文 <500 行 | 按 `description` 触发或显式调用 |
 | `.agents/scripts/secret_scan.py` | 发往远端的正文敏感信息闸门 | 手动 + 交付前必跑 |
 | `.agents/scripts/coverage_gate.py` | 增量行覆盖率门禁（阈值 80%） | `dev-quality` skill 调用 |
 | `.agents/scripts/check_version.py` | 版本一致性门禁（pyproject / app / skill / api_version / tag） | 交付前必跑，CI 同名步骤 |

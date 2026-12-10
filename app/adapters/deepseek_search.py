@@ -1,7 +1,6 @@
 """DeepSeek Search API adapter (managed discovery layer).
 
-契约来源：``https://api-docs.deepseek.com/api/search/``。基准结果见
-``docs/baseline-2026-12-10.md`` 第 8 节：这层只适合发现，不承诺结构化真值。
+契约来源：``https://api-docs.deepseek.com/api/search/``。实测结论：这层只适合发现，不承诺结构化真值。
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # app/AGENTS.md
 
-本目录是 FastAPI 服务的实现区（当前仅有占位说明）。下面是与根 `AGENTS.md` 互补的**实现层约束**：根文件讲边界，这里讲怎么写。
+本目录是 FastAPI 服务的实现区。下面是与根 `AGENTS.md` 互补的**实现层约束**：根文件讲边界，这里讲怎么写。
 
 ## 分层
 
@@ -20,7 +20,7 @@ app/
 - 全进程复用一个 `httpx.AsyncClient`，在 lifespan 里创建与关闭；禁止每请求新建。
 - 超时从 `HTTP_TIMEOUT_SECONDS` 读，连接超时 ≤ 总超时；重试最多 2 次、带退避、只对幂等的 429/5xx/超时重试。
 - 抓取字节数上限读 `FETCH_MAX_BYTES`，正文长度读 `FETCH_MAX_TEXT_CHARS`；超过即截断并标记，不整包读入内存。
-- 并发受 `FETCH_CONCURRENCY` 约束（小型 VPS 上默认 2，不要擅自调高）。
+- 并发受 `FETCH_CONCURRENCY` 约束（资源受限环境默认 2，不要擅自调高）。
 
 ## 数据
 

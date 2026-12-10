@@ -1,6 +1,6 @@
 """HTML 正文提取：BeautifulSoup + JSON-LD / OpenGraph（纯函数，便于单测）。
 
-``docs/architecture.md`` 规划使用 Trafilatura；当前 小型 VPS 镜像未安装该依赖，
+``docs/architecture.md`` 规划使用 Trafilatura；当前运行镜像未安装该依赖，
 阶段 2 先用标准库解析器 + BS4 实现同等职责的正文清洗，后续可无痛替换。
 """
 

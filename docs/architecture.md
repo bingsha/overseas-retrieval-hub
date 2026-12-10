@@ -113,7 +113,7 @@ OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached`
 6. 按关键词相关度、来源权重和时间衰减排序；
 7. 关键词检索不足时，再增加外部 Embedding、sqlite-vec 和 RRF 混合召回。
 
-## 5. 小型 VPS 资源策略
+## 5. 资源受限环境策略
 
 - Uvicorn/Gunicorn 使用 1 个 worker，避免多进程重复占用内存和并发写库。
 - 网页抓取并发从 2～4 起步，按内存和上游限制调整。
