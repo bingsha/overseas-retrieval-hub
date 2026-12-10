@@ -280,5 +280,9 @@ overseas-retrieval-hub/
 
 ## 11. 暂不部署的部分
 
-- **SearXNG**：属于路线图阶段 2，部署时另见 [architecture.md](architecture.md)（需先装 git、手动开启 JSON 输出格式、只监听 127.0.0.1）。
+- **SearXNG**：当前未部署；需要通用网页发现时按 [searxng-deployment.md](searxng-deployment.md) 执行，仍与网关同机、只监听 `127.0.0.1`。
 - **计算面 worker**：契约已预留（`jobs` 表），按第 10.2 节触发线再接入，本文档无需改动。
+
+## 12. SearXNG 部署
+
+SearXNG 的完整安装、配置、uWSGI、systemd、验收与运维步骤已拆到独立文档 [searxng-deployment.md](searxng-deployment.md)，便于与网关分开发布或单独维护。部署形态仍是单机海外检索面（第 10.1/10.2 节），不需要国内 + 海外双机。
