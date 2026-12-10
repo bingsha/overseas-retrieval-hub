@@ -25,8 +25,9 @@
   - 只访问公开商品页，不登录、不领券、不触发验证码、不采集买家个人信息；
   - 遵守 robots.txt，被 disallow 的路径直接跳过并记录原因；
   - 单 ASIN 每日最多 1 次上游直采；当日内重复查询一律复用当日缓存（部署方已确认接受缓存）；`refresh` 参数是调用方**显式绕过当日缓存**的入口，不构成对默认口径的放宽，仍受上游限流与当日熔断约束；
-  - 上游返回 503/疑似验证码时当日熔断该 ASIN，不重试、不换 UA、不换入口；
-  - 请求走共享 HTTP 客户端，沿用现有超时（≤ `HTTP_TIMEOUT_SECONDS`）与重试上限（GET 最多 2 次带退避，熔断场景不计入重试）。
+  - 上游返回 503/疑似验证码时当日熔断该 ASIN，不重试、不换 UA、不换入口；200 响应只有同时满足「存在 `productTitle` + 未命中拦截特征」才算有效商品页，否则按 `access_blocked` 处理并当日熔断；
+  - 页面 ASIN 与请求 ASIN 不符、页面价格币种非 USD、响应超过字节上限一律按 `parse_failed` 拒绝，不给错价；无价格但页面有效时 `availability = unknown`，照常写当日缓存；
+  - 请求走共享 HTTP 客户端，沿用现有超时（≤ `HTTP_TIMEOUT_SECONDS`）与重试上限（GET 最多 2 次带退避，熔断场景不计入重试）；总耗时预算等于 `HTTP_TIMEOUT_SECONDS`，预算耗尽即返回 504，不在预算外继续重试。
 
 ### 2.2 Provider 插槽（为换源预留）
 
@@ -71,6 +72,7 @@ package_count      # 多件装件数，单件为 1
 promo_type         # coupon | deal | lightning | prime_only | none | unknown
 promo_text         # 促销原文，无则 null
 estimated_final_price  # 估算到手价，规则：page_price + 可解析促销计算
+availability       # in_stock | ship_blocked | unknown（可售性，默认 unknown）
 field_status       # ok | partial | missing（逐字段健康度）
 captured_at        # 上游数据产生时间（页面采集时刻）
 fetched_at         # 本系统获取时间
@@ -81,6 +83,7 @@ source_url         # 商品页 URL（含 ASIN，可作为回查入口）
 硬性规则：
 
 - 价格缺失返回 `null` 与 `field_status: missing`，**禁止**猜测为 0 或默认值；
+- `availability` 与 `field_status` 分离：`in_stock` 表示页面有效且解析出 USD 价格；`unknown` 表示页面有效但无价格（可能可重试）；`ship_blocked` 表示该配送地不售、重试无意义（本轮暂不产出）；
 - 所有快照保留 `source_url` 与 `fetched_at`，缓存快照必须标 `cached: true`，过期回退标 `stale: true`，沿用现有信封语义（`sources` / `degraded` / `partial`）；
 - 不同 marketplace 的同 ASIN 不合并、不混币种。
 

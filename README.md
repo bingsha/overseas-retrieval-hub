@@ -2,7 +2,7 @@
 
 面向跨境电商、开源项目查询和学术研究的轻量海外检索网关。目标是在一台资源受限的小型海外 VPS（约 1～2 GB 内存）上，为不同模型和业务后端提供一致、可缓存、可追溯的检索结果。
 
-> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询、OpenAlex 学术检索、Amazon 公开页价格快照（当日缓存 + 当日熔断）、watchlist 每日任务（快照留存 90 天、变更检测、飞书提醒与汇总）、通用网页发现（SearXNG / DeepSeek Search）与受控页面抓取（SSRF 防护、robots、正文提取）；其余学术数据源与 `/v1/rag/query` 尚未实现。
+> 当前状态：阶段 1 进行中。已提供 FastAPI 骨架、统一配置、Bearer 鉴权、结构化日志、健康检查、SQLite 缓存（分级 TTL 与 stale 回退）、调用方与上游限流、任务队列契约，以及 GitHub 仓库/Release/代码检索、OSV 漏洞、deps.dev 包查询、OpenAlex 学术检索、Amazon 公开页价格快照（当日缓存 + 当日熔断 + 页面有效性/ASIN/币种守卫 + `availability`）、listing 变体矩阵、出口自检、watchlist 每日任务（快照留存 90 天、变更检测、飞书提醒与汇总）、通用网页发现（SearXNG / DeepSeek Search）与受控页面抓取（SSRF 防护、robots、正文提取）；其余学术数据源与 `/v1/rag/query` 尚未实现。
 
 ## 建设原则
 
@@ -32,7 +32,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - `GET /v1/oss/search?provider=osv&ecosystem=PyPI&package=requests&version=2.0.0`：查询已知漏洞；`version` 可省略以查询该包的全部漏洞。
 - `GET /v1/oss/search?provider=deps.dev&ecosystem=PYPI&package=requests&version=2.31.0`：返回包版本元数据、许可证与直接/间接依赖；生态支持 `PYPI`、`NPM`、`GO`、`MAVEN`、`CARGO`、`NUGET`（大小写不敏感）。
 - `GET /v1/scholar/search?provider=openalex&query=retrieval%20augmented%20generation&open_access_only=true&limit=10`：检索 OpenAlex 学术作品，返回 DOI、出版年、作者与开放获取链接；`OPENALEX_MAILTO` 可加入 polite pool。
-- `GET /v1/ecommerce/search?marketplace=amazon_us&asin=B0EXAMPLE1`：按 ASIN 直采 Amazon 公开商品页价格快照，返回页面可见价、划线价、促销与估算到手价（字段见 [ecommerce-monitoring.md](docs/ecommerce-monitoring.md) 第 3 节）；缺失字段一律 `null` 并在 `field_status` 标注。当日缓存到 UTC 零点（`refresh=true` 可绕过，仍受限流约束，失败时回退旧快照并标 `stale`）；上游 503/验证码当日熔断该 ASIN（跨请求生效，次日恢复），有旧快照则标 `cached: true, stale: true` 返回，无则 503；429 与网络超时最多重试 2 次后返回 503 `upstream_rate_limited`；robots.txt disallow 的路径返回 503 `robots_blocked`。试运行仅内部使用，不对外提供原始页面内容。
+- `GET /v1/ecommerce/search?marketplace=amazon_us&asin=B0EXAMPLE1`：按 ASIN 直采 Amazon 公开商品页价格快照，返回页面可见价、划线价、促销、估算到手价与 `availability`（`in_stock | ship_blocked | unknown`，字段见 [ecommerce-monitoring.md](docs/ecommerce-monitoring.md) 第 3 节）；缺失字段一律 `null` 并在 `field_status` 标注。只有「HTTP 200 + 存在 `productTitle` + 未命中验证码/中间页特征」才算有效页；页面 ASIN 不符、价格币种非 USD、响应超字节上限均返回 502 `parse_failed`，不给错价。当日缓存到 UTC 零点（`refresh=true` 可绕过，仍受限流约束，失败时回退旧快照并标 `stale`）；上游 503/拦截页当日熔断该 ASIN（跨请求生效，次日恢复），有旧快照则标 `cached: true, stale: true` 返回，无则 503；429 与网络超时在 `HTTP_TIMEOUT_SECONDS` 总预算内最多重试 2 次；robots.txt disallow 的路径返回 503 `robots_blocked`。试运行仅内部使用，不对外提供原始页面内容。
+- `GET /v1/ecommerce/listing?marketplace=amazon_us&asin=<父ASIN>`：读取 listing 页的变体矩阵，返回维度顺序（如 `Color`、`Size`）、每个子 ASIN 的维度取值与 `variant_count`，**不含任何价格字段**；无矩阵数据或结构不符返回 502 `parse_failed`，不用笛卡尔积造变体；当日缓存与 `refresh` 语义同 search。
+- `GET /v1/egress`：需鉴权，查询网关当前出口 IP 与国家/地区（固定上游，默认 `https://ipinfo.io/json`，部署期可用 `EGRESS_URL` 覆盖；进程内缓存 60 秒，不写 SQLite）。用于确认「美国出口才能取价」这一部署约束；日志只记国家，不记完整 IP。
 - `GET /v1/web/search?provider=searxng&query=...`：通用网页发现，返回 `title`、`url`、`snippet`、`summary`、`published_at` 与上游排序信号（`engine`、`score`、`authority` 等）。`provider=searxng` 需配置 `SEARXNG_BASE_URL`；`provider=deepseek` 需配置 `DEEPSEEK_API_KEY`。结果只是发现层，不承诺结构化真值；空结果返回 `results: []` 与 `reason`。
 - `GET /v1/fetch?url=https://...`：抓取单个 http(s) 页面并提取正文与元数据。只允许公网 80/443（每次 DNS 解析与每跳重定向复检，连接固定到已校验 IP），遵守 robots.txt，按 `FETCH_MAX_BYTES` 截断并标 `truncated`；404、超时、反爬页、无正文分别返回 `not_found`、`upstream_unavailable`、`access_blocked`、`parse_failed`，不会把 200 空壳当成功。
 
@@ -62,6 +64,12 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/ecommerce/search?marketplace=amazon_us&asin=B0EXAMPLE1"
 
 curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/ecommerce/listing?marketplace=amazon_us&asin=B0EXAMPLE1"
+
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "http://127.0.0.1:8000/v1/egress"
+
+curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "http://127.0.0.1:8000/v1/web/search?provider=searxng&query=retrieval%20augmented%20generation&limit=5"
 
 curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
@@ -70,7 +78,7 @@ curl --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 
 ### 缓存、限流与任务契约
 
-- 所有检索结果经 SQLite 缓存，按数据源分级 TTL：仓库 10 分钟、Release 5 分钟、commit 代码快照长期、OSV/deps.dev 1 小时、OpenAlex 24 小时、网页搜索 6 小时、抓取正文 24 小时。
+- 所有检索结果经 SQLite 缓存，按数据源分级 TTL：仓库 10 分钟、Release 5 分钟、commit 代码快照长期、OSV/deps.dev 1 小时、OpenAlex 24 小时、网页搜索 6 小时、抓取正文 24 小时、电商搜索与 listing 矩阵当日有效（到 UTC 零点）。
 - 命中缓存时结果带 `cached: true`，`fetched_at` 保持原始抓取时间；条目过期且上游 429/5xx/超时时返回旧值，并同时标 `cached: true` 与 `stale: true`。404 与解析错误不会用旧值掩盖。
 - 除 `/healthz` 外的端点默认限流 60 次/分钟（`RATE_LIMIT_PER_MINUTE`），超限返回 429 与 `Retry-After`；上游调用另有按 provider 的令牌桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`）。
 - `CACHE_ENABLED=false` 可关闭缓存，`0` 可关闭对应限流。
@@ -124,6 +132,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
            ▼
 海外 VPS：Retrieval Gateway
 ├─ /v1/ecommerce/search
+├─ /v1/ecommerce/listing
+├─ /v1/egress
 ├─ /v1/oss/search
 ├─ /v1/scholar/search
 ├─ /v1/web/search

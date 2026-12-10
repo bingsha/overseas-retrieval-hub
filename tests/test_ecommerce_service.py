@@ -19,12 +19,21 @@ if TYPE_CHECKING:
 
 ASIN = "B0EXAMPLE1"
 PRODUCT_HTML = (
+    '<input type="hidden" id="ASIN" name="ASIN" value="B0EXAMPLE1">'
     '<script type="application/ld+json">'
     '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
     '"offers":{"@type":"Offer","price":"29.99","priceCurrency":"USD"}}'
     "</script>"
     '<span id="productTitle">Example Widget</span>'
     '<span class="a-price"><span class="a-offscreen">$29.99</span></span>'
+)
+NO_PRICE_HTML = (
+    '<input type="hidden" id="ASIN" name="ASIN" value="B0EXAMPLE1">'
+    '<span id="productTitle">Example Widget</span>'
+)
+INTERSTITIAL_HTML = (
+    '<input type="hidden" id="ASIN" name="ASIN" value="B0EXAMPLE1">'
+    "<html><body>To continue, please click the Continue shopping button.</body></html>"
 )
 ROBOTS_OK = "User-agent: *\nDisallow: /gp/cart/\n"
 TODAY = date(2026, 12, 7)
@@ -48,6 +57,8 @@ class UpstreamScript:
 
 class SettingsStub:
     amazon_base_url = "https://www.amazon.com"
+    fetch_max_bytes = 2_000_000
+    http_timeout_seconds = 20.0
 
 
 def build_service(script: UpstreamScript, *, cache: CacheStore | None = None):
@@ -207,3 +218,33 @@ async def test_circuit_serves_fresh_cache_without_stale_flag(cache: CacheStore) 
     assert served.results[0].cached is True
     assert served.results[0].stale is False
     assert served.degraded is False
+
+
+async def test_access_blocked_trips_circuit_and_is_not_cached(cache: CacheStore) -> None:
+    script = UpstreamScript([httpx.Response(200, text=INTERSTITIAL_HTML)])
+    service = build_service(script, cache=cache)
+
+    with pytest.raises(ApiError) as exc_info:
+        await service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == ErrorCode.ACCESS_BLOCKED
+    # 无效页面不落缓存，且当日熔断：第二次请求不再回源。
+    assert cache.get(cache_key()) is None
+    with pytest.raises(ApiError) as followup_info:
+        await service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+    assert followup_info.value.status_code == 503
+    assert script.product_requests == 1
+
+
+async def test_unknown_availability_snapshot_is_cached(cache: CacheStore) -> None:
+    script = UpstreamScript([httpx.Response(200, text=NO_PRICE_HTML)])
+    service = build_service(script, cache=cache)
+
+    first = await service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+    second = await service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+
+    assert first.results[0].availability == "unknown"
+    assert first.results[0].page_price is None
+    assert second.results[0].cached is True
+    assert script.product_requests == 1

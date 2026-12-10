@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     openalex_base_url: str = "https://api.openalex.org"
     openalex_mailto: str = ""
     amazon_base_url: str = "https://www.amazon.com"
+    egress_url: str = "https://ipinfo.io/json"
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_api_key: SecretStr = Field(default=SecretStr(""), alias="DEEPSEEK_API_KEY")
     watchlist_path: Path = Path("./config/watchlists.yaml")

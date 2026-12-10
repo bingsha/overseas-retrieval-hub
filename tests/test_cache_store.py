@@ -133,6 +133,13 @@ def test_ecommerce_namespace_ttl_expires_at_next_utc_midnight() -> None:
     expires_at = NOW + timedelta(seconds=ttl)
 
     assert expires_at.date() == (NOW + timedelta(days=1)).date()
+
+
+def test_listing_namespace_ttl_expires_at_next_utc_midnight() -> None:
+    ttl = ttl_seconds_for("ecommerce:amazon_listing", now=NOW)
+    expires_at = NOW + timedelta(seconds=ttl)
+
+    assert expires_at.date() == (NOW + timedelta(days=1)).date()
     assert expires_at.time().hour == 0
 
 

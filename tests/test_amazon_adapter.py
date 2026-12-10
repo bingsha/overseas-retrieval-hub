@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 PRODUCT_HTML = (
+    '<input type="hidden" id="ASIN" name="ASIN" value="B0EXAMPLE1">'
     '<script type="application/ld+json">'
     '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
     '"offers":{"@type":"Offer","price":"29.99","priceCurrency":"USD"}}'
@@ -30,8 +31,15 @@ PRODUCT_HTML = (
 ROBOTS_ALLOWED = "User-agent: *\nDisallow: /gp/cart/\n"
 
 
+def _html_for(asin: str) -> str:
+    return PRODUCT_HTML.replace("B0EXAMPLE1", asin)
+
+
 def _adapter(
     handler: Callable[[httpx.Request], httpx.Response],
+    *,
+    max_bytes: int = 2_000_000,
+    timeout_seconds: float = 20.0,
 ) -> tuple[AmazonPageAdapter, list[httpx.Request]]:
     requests: list[httpx.Request] = []
 
@@ -40,7 +48,12 @@ def _adapter(
         return handler(request)
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(counting_handler))
-    adapter = AmazonPageAdapter(client, base_url="https://www.amazon.com")
+    adapter = AmazonPageAdapter(
+        client,
+        base_url="https://www.amazon.com",
+        max_bytes=max_bytes,
+        timeout_seconds=timeout_seconds,
+    )
     return adapter, requests
 
 
@@ -56,6 +69,7 @@ async def test_fetch_returns_snapshot() -> None:
     assert snapshot.page_price == 29.99
     assert snapshot.list_price == 39.99
     assert snapshot.currency == "USD"
+    assert snapshot.availability == "in_stock"
     assert snapshot.captured_at == snapshot.fetched_at
     # 只访问商品页路径，robots 未缓存时先取一次 robots.txt。
     paths = [request.url.path for request in requests]
@@ -69,7 +83,7 @@ async def test_fetch_reuses_cached_robots() -> None:
         calls.append(request.url.path)
         if request.url.path == "/robots.txt":
             return httpx.Response(200, text=ROBOTS_ALLOWED)
-        return httpx.Response(200, text=PRODUCT_HTML)
+        return httpx.Response(200, text=_html_for(request.url.path.rsplit("/", 1)[-1]))
 
     adapter, _ = _adapter(handler)
     await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
@@ -79,14 +93,17 @@ async def test_fetch_reuses_cached_robots() -> None:
 
 
 async def test_fetch_maps_missing_fields() -> None:
-    adapter, _ = _adapter(
-        lambda _request: httpx.Response(200, text="<html><body>page</body></html>")
+    html = (
+        '<input type="hidden" id="ASIN" value="B0EXAMPLE1">'
+        '<span id="productTitle">Example Widget</span>'
     )
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=html))
 
     snapshot = await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
 
     assert snapshot.page_price is None
     assert snapshot.field_status["page_price"] == "missing"
+    assert snapshot.availability == "unknown"
 
 
 async def test_fetch_503_raises_without_retry() -> None:
@@ -103,7 +120,7 @@ async def test_fetch_503_raises_without_retry() -> None:
     assert len(product_requests) == 1
 
 
-async def test_fetch_captcha_page_raises_unavailable() -> None:
+async def test_fetch_captcha_page_raises_access_blocked() -> None:
     captcha_html = (
         "<html><body>To discuss automated access to Amazon data please contact "
         "api-services-support@amazon.com</body></html>"
@@ -114,8 +131,124 @@ async def test_fetch_captcha_page_raises_unavailable() -> None:
         await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
 
     assert exc_info.value.status_code == 503
-    assert exc_info.value.code == "upstream_unavailable"
+    assert exc_info.value.code == "access_blocked"
     assert len([r for r in requests if r.url.path == "/dp/B0EXAMPLE1"]) == 1
+
+
+async def test_fetch_continue_shopping_interstitial_raises_access_blocked() -> None:
+    interstitial = (
+        "<html><body>To continue, please click the Continue shopping button below.</body></html>"
+    )
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=interstitial))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "access_blocked"
+
+
+async def test_fetch_validate_captcha_path_raises_access_blocked() -> None:
+    page = '<html><body><a href="/errors_page/validateCaptcha">continue</a></body></html>'
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=page))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.code == "access_blocked"
+
+
+async def test_fetch_page_without_product_title_raises_access_blocked() -> None:
+    adapter, _ = _adapter(
+        lambda _request: httpx.Response(200, text="<html><body>page</body></html>")
+    )
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "access_blocked"
+
+
+async def test_fetch_asin_mismatch_raises_parse_failed() -> None:
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=_html_for("B0OTHER001")))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.code == "parse_failed"
+
+
+async def test_fetch_missing_asin_signals_raises_parse_failed() -> None:
+    html = PRODUCT_HTML.replace(
+        '<input type="hidden" id="ASIN" name="ASIN" value="B0EXAMPLE1">', ""
+    )
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=html))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.code == "parse_failed"
+
+
+async def test_fetch_accepts_canonical_asin_signal() -> None:
+    html = (
+        '<link rel="canonical" href="https://www.amazon.com/Example/dp/B0EXAMPLE1">'
+        '<span id="productTitle">Example Widget</span>'
+        '<span class="a-price"><span class="a-offscreen">$29.99</span></span>'
+    )
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=html))
+
+    snapshot = await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert snapshot.page_price == 29.99
+
+
+async def test_fetch_cny_price_raises_parse_failed() -> None:
+    html = (
+        '<input type="hidden" id="ASIN" value="B0EXAMPLE1">'
+        '<script type="application/ld+json">'
+        '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
+        '"offers":{"@type":"Offer","price":"66.59","priceCurrency":"CNY"}}'
+        "</script>"
+        '<span id="productTitle">Example Widget</span>'
+    )
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=html))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.code == "parse_failed"
+
+
+async def test_fetch_price_without_currency_raises_parse_failed() -> None:
+    html = (
+        '<input type="hidden" id="ASIN" value="B0EXAMPLE1">'
+        '<span id="productTitle">Example Widget</span>'
+        '<span class="a-price"><span class="a-offscreen">29.99</span></span>'
+    )
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=html))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.code == "parse_failed"
+
+
+async def test_fetch_rejects_response_over_byte_limit() -> None:
+    oversized = PRODUCT_HTML + ("x" * 5000)
+    adapter, _ = _adapter(
+        lambda _request: httpx.Response(200, text=oversized),
+        max_bytes=1024,
+    )
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.code == "parse_failed"
 
 
 async def test_fetch_404_maps_not_found() -> None:
@@ -179,7 +312,7 @@ async def test_robots_cache_shared_between_adapters() -> None:
         calls.append(request.url.path)
         if request.url.path == "/robots.txt":
             return httpx.Response(200, text=ROBOTS_ALLOWED)
-        return httpx.Response(200, text=PRODUCT_HTML)
+        return httpx.Response(200, text=_html_for(request.url.path.rsplit("/", 1)[-1]))
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     first = AmazonPageAdapter(client, base_url="https://www.amazon.com", robots_cache=robots_cache)
@@ -259,3 +392,33 @@ async def test_fetch_timeout_maps_504(monkeypatch: pytest.MonkeyPatch) -> None:
     assert exc_info.value.status_code == 504
     # 超时可重试：首次 + 2 次重试。
     assert attempts == 3
+
+
+async def test_fetch_stops_retrying_when_time_budget_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = {"now": 0.0}
+    monkeypatch.setattr("app.adapters.amazon_page.time.monotonic", lambda: clock["now"])
+
+    async def _slow_backoff(_attempt: int) -> None:
+        clock["now"] += 30
+
+    monkeypatch.setattr("app.adapters.amazon_page._backoff", _slow_backoff)
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_ALLOWED)
+        attempts += 1
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    adapter, _ = _adapter(handler, timeout_seconds=20.0)
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 504
+    assert exc_info.value.code == "upstream_unavailable"
+    # 第一次超时后预算已耗尽，不再发起第二次请求。
+    assert attempts == 1

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.adapters.amazon_parse import parse_product_page
+from app.adapters.amazon_parse import page_asin_signals, parse_product_page
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 ASIN = "B0EXAMPLE1"
@@ -185,3 +185,66 @@ def test_package_count_from_feature_bullets() -> None:
 
     assert snapshot.package_count == 3
     assert snapshot.page_price == 14.99
+
+
+def test_availability_in_stock_when_usd_price_parsed() -> None:
+    snapshot = _parse(f"<html><body>{DOM_PRICE}</body></html>")
+
+    assert snapshot.availability == "in_stock"
+
+
+def test_availability_unknown_when_page_has_no_price() -> None:
+    html = '<html><body><span id="productTitle">Example Widget</span></body></html>'
+
+    snapshot = _parse(html)
+
+    assert snapshot.availability == "unknown"
+
+
+def test_cny_currency_code_detected_from_jsonld() -> None:
+    jsonld = (
+        '<script type="application/ld+json">'
+        '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
+        '"offers":{"@type":"Offer","price":"66.59","priceCurrency":"CNY"}}'
+        "</script>"
+    )
+    snapshot = _parse(jsonld)
+
+    assert snapshot.page_price == 66.59
+    assert snapshot.currency == "CNY"
+    assert snapshot.availability == "unknown"
+
+
+def test_cny_symbol_detected_from_dom_price() -> None:
+    html = (
+        '<html><body><span id="productTitle">Example Widget</span>'
+        '<span class="a-price"><span class="a-offscreen">¥66.59</span></span></body></html>'
+    )
+    snapshot = _parse(html)
+
+    assert snapshot.page_price == 66.59
+    assert snapshot.currency == "CNY"
+
+
+def test_currency_code_prefix_in_dom_price_text_is_parsed() -> None:
+    html = (
+        '<html><body><span id="productTitle">Example Widget</span>'
+        '<span class="a-price"><span class="a-offscreen">CNY 66.59</span></span></body></html>'
+    )
+    snapshot = _parse(html)
+
+    assert snapshot.page_price == 66.59
+    assert snapshot.currency == "CNY"
+
+
+def test_page_asin_signals_from_hidden_input_and_canonical() -> None:
+    html = (
+        '<input type="hidden" id="ASIN" name="ASIN" value="b0example1">'
+        '<link rel="canonical" href="https://www.amazon.com/Example-Widget/dp/B0EXAMPLE1">'
+    )
+
+    assert page_asin_signals(html) == [ASIN]
+
+
+def test_page_asin_signals_empty_when_no_signal_present() -> None:
+    assert page_asin_signals('<html><body><span id="productTitle">x</span></body></html>') == []

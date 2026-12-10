@@ -30,7 +30,7 @@ CACHE_TTL_SECONDS: dict[str, int | None] = {
 }
 DEFAULT_CACHE_TTL_SECONDS = 600
 # 当日缓存 namespace：TTL 到下一个 UTC 零点。
-DAILY_TTL_NAMESPACES = frozenset({"ecommerce:amazon_page"})
+DAILY_TTL_NAMESPACES = frozenset({"ecommerce:amazon_page", "ecommerce:amazon_listing"})
 DAILY_TTL_MINIMUM_SECONDS = 60
 
 

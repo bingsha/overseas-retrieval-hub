@@ -108,7 +108,10 @@ class EcommerceService:
             try:
                 snapshot = await self._adapter.fetch(marketplace=marketplace, asin=asin)
             except ApiError as exc:
-                if exc.status_code == 503 and exc.code == ErrorCode.UPSTREAM_UNAVAILABLE:
+                if exc.status_code == 503 and exc.code in {
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    ErrorCode.ACCESS_BLOCKED,
+                }:
                     logger.warning("circuit tripped for %s/%s", marketplace, asin)
                     self._breaker.trip(marketplace, asin, today=today)
                 raise
@@ -221,6 +224,8 @@ def build_ecommerce_service(
         AmazonPageAdapter(
             client,
             base_url=settings.amazon_base_url,
+            max_bytes=settings.fetch_max_bytes,
+            timeout_seconds=settings.http_timeout_seconds,
             robots_cache=robots_cache,
         ),
         base_url=settings.amazon_base_url,
