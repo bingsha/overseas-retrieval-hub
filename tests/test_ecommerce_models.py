@@ -37,6 +37,24 @@ def test_snapshot_defaults() -> None:
     assert snapshot.cached is False
     assert snapshot.stale is False
     assert snapshot.package_count == 1
+    assert snapshot.availability == "unknown"
+
+
+def test_snapshot_availability_roundtrip() -> None:
+    snapshot = _snapshot(availability="in_stock")
+
+    restored = EcommerceSnapshot.model_validate_json(snapshot.model_dump_json())
+
+    assert restored.availability == "in_stock"
+
+
+def test_legacy_payload_without_availability_still_validates() -> None:
+    payload = _snapshot().model_dump_json()
+    legacy = payload.replace(',"availability":"unknown"', "")
+
+    restored = EcommerceSnapshot.model_validate_json(legacy)
+
+    assert restored.availability == "unknown"
 
 
 def test_snapshot_roundtrip() -> None:

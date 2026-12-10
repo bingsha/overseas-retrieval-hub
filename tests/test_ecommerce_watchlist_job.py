@@ -39,6 +39,7 @@ ASIN = "B0EXAMPLE1"
 NOW = datetime.now(UTC).replace(microsecond=0)
 ROBOTS_OK = "User-agent: *\nDisallow: /gp/cart/\n"
 PRODUCT_HTML = (
+    '<input type="hidden" id="ASIN" name="ASIN" value="{asin}">'
     '<script type="application/ld+json">'
     '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
     '"offers":{"@type":"Offer","price":"29.99","priceCurrency":"USD"}}'
@@ -63,7 +64,7 @@ class AmazonStub:
         price = self._price_map.get(asin)
         if price is None:
             return httpx.Response(503, text="busy")
-        html = PRODUCT_HTML.replace("29.99", f"{price:.2f}")
+        html = PRODUCT_HTML.replace("{asin}", asin).replace("29.99", f"{price:.2f}")
         return httpx.Response(200, text=html)
 
 
@@ -122,6 +123,8 @@ def build_stack(
 
 class _SettingsStub:
     amazon_base_url = "https://www.amazon.com"
+    fetch_max_bytes = 2_000_000
+    http_timeout_seconds = 20.0
 
 
 def existing_snapshot(*, page_price: float, fetched_at: datetime) -> EcommerceSnapshot:

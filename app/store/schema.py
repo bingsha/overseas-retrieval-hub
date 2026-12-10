@@ -1,9 +1,9 @@
-"""SQLite schema definition and migration entry point.
+"""SQLite schema definition and versioned migrations.
 
 The database holds three concerns: a TTL response cache, the async job queue
 whose contract is shared with the future domestic compute-plane worker, and the
 e-commerce snapshot history with its alert log. Schema changes must bump
-``SCHEMA_VERSION`` and ship a migration step here.
+``SCHEMA_VERSION`` and register a migration step here.
 """
 
 from __future__ import annotations
@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+    from sqlite3 import Connection
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
-SCHEMA_SQL = """
+_V1_SQL = """
 CREATE TABLE IF NOT EXISTS cache_entries (
     cache_key TEXT PRIMARY KEY,
     source TEXT NOT NULL,
@@ -49,8 +50,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status, created_at);
+"""
 
--- v2: 电商快照历史与告警日志。价格列可空：缺失即 NULL，不写哨兵值。
+# v2: 电商快照历史与告警日志。价格列可空：缺失即 NULL，不写哨兵值。
+_V2_SQL = """
 CREATE TABLE IF NOT EXISTS ecommerce_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     marketplace TEXT NOT NULL,
@@ -83,9 +86,11 @@ CREATE TABLE IF NOT EXISTS ecommerce_alert_log (
 );
 CREATE INDEX IF NOT EXISTS idx_ecommerce_alert_log_lookup
     ON ecommerce_alert_log(marketplace, asin, alert_kind, sent_at DESC);
+"""
 
--- v3: 通知基线。只保存「上次成功告知用户」的快照，用于告警比较；
--- 与快照历史解耦后，推送失败不会阻塞历史落库，也不会因历史推进而丢告警。
+# v3: 通知基线。只保存「上次成功告知用户」的快照，用于告警比较；
+# 与快照历史解耦后，推送失败不会阻塞历史落库，也不会因历史推进而丢告警。
+_V3_SQL = """
 CREATE TABLE IF NOT EXISTS ecommerce_notified_state (
     marketplace TEXT NOT NULL,
     asin TEXT NOT NULL,
@@ -115,11 +120,41 @@ def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _column_exists(conn: Connection, table: str, column: str) -> bool:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return any(row["name"] == column for row in rows)
+
+
+def _migrate_v1(conn: Connection) -> None:
+    conn.executescript(_V1_SQL)
+
+
+def _migrate_v2(conn: Connection) -> None:
+    conn.executescript(_V2_SQL)
+
+
+def _migrate_v3(conn: Connection) -> None:
+    conn.executescript(_V3_SQL)
+
+
+def _migrate_v4(conn: Connection) -> None:
+    """v4: ecommerce_snapshots 增加可空 availability 列。"""
+    if not _column_exists(conn, "ecommerce_snapshots", "availability"):
+        conn.execute("ALTER TABLE ecommerce_snapshots ADD COLUMN availability TEXT")
+
+
+_MIGRATIONS = {
+    1: _migrate_v1,
+    2: _migrate_v2,
+    3: _migrate_v3,
+    4: _migrate_v4,
+}
+
+
 def init_db(db_path: Path) -> None:
     """Create or migrate the SQLite file; safe to call on every startup."""
     with connect(db_path) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version >= SCHEMA_VERSION:
-            return
-        conn.executescript(SCHEMA_SQL)
-        conn.execute("PRAGMA user_version = " + str(SCHEMA_VERSION))
+        for target in range(version + 1, SCHEMA_VERSION + 1):
+            _MIGRATIONS[target](conn)
+            conn.execute("PRAGMA user_version = " + str(target))

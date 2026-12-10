@@ -56,3 +56,27 @@ def test_setup_logging_is_idempotent() -> None:
     handlers = [h for h in logging.getLogger().handlers if getattr(h, "retrieval_json", False)]
 
     assert len(handlers) == 1
+
+
+def test_setup_logging_silences_httpx_request_urls() -> None:
+    """httpx 的 INFO 日志会打印完整请求 URL，可能含查询串凭据。"""
+    httpx_logger = logging.getLogger("httpx")
+    original = httpx_logger.level
+    try:
+        setup_logging("INFO")
+        assert httpx_logger.level == logging.WARNING
+    finally:
+        httpx_logger.setLevel(original)
+
+
+def test_formatter_includes_diagnostic_fields_but_not_ip() -> None:
+    record = _record("egress probe completed")
+    record.country = "US"
+    record.asin = "B0EXAMPLE1"
+    record.ip = "203.0.113.10"
+
+    payload = json.loads(JsonFormatter().format(record))
+
+    assert payload["country"] == "US"
+    assert payload["asin"] == "B0EXAMPLE1"
+    assert "ip" not in payload

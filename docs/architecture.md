@@ -43,14 +43,16 @@ SearXNG 仅监听内网或本机，不直接暴露公网。Embedding、LLM、重
 
 | 端点 | 职责 | 主要输出 |
 |---|---|---|
-| `/v1/ecommerce/search` | 商品、价格或关键词检索 | 站点、ASIN、价格、币种、库存、采集时间 |
+| `/v1/ecommerce/search` | 商品、价格或关键词检索 | 站点、ASIN、价格、币种、可售性、采集时间 |
+| `/v1/ecommerce/listing` | 父 ASIN 的变体矩阵（不取价） | 维度顺序、子 ASIN 与维度取值、采集时间 |
+| `/v1/egress` | 网关出口自检（需鉴权） | 出口 IP、国家/地区、采集时间 |
 | `/v1/oss/search` | 仓库、代码、Release、漏洞检索 | 仓库、版本、commit SHA、永久链接 |
 | `/v1/scholar/search` | 论文及作者检索 | DOI、arXiv ID、摘要、版本、开放全文链接 |
 | `/v1/web/search` | 通用网页发现 | 标题、URL、摘要、搜索上游、检索时间 |
 | `/v1/fetch` | 抓取并清洗白名单或经鉴权请求的网页 | 正文、元数据、canonical URL、获取时间 |
 | `/v1/rag/query` | 查询已归档的白名单内容 | 相关 chunk、来源、位置及版本 |
 
-上表中 `/v1/oss/search` 已实现 GitHub 仓库查询（`provider=github&repository=owner/name`）、Release 列表（`kind=releases`）、按 commit SHA 的代码文件读取（`kind=code`）、OSV 漏洞查询（`provider=osv&ecosystem=...&package=...&version=...`）与 deps.dev 包查询（`provider=deps.dev&ecosystem=...&package=...&version=...`）；`/v1/scholar/search` 已实现 OpenAlex 检索（`provider=openalex&query=...`）；`/v1/ecommerce/search` 已实现 Amazon US 公开页价格快照（`provider=amazon_page&marketplace=amazon_us&asin=...`，当日缓存与熔断）；`/v1/web/search` 已实现 SearXNG 与 DeepSeek Search 两个发现层来源；`/v1/fetch` 已实现受控抓取与正文提取。仅 `/v1/rag/query` 尚未实现。实现时应先写请求/响应 schema 和错误约定，再逐个接入数据源。当前已提供基础骨架：`GET /healthz`（公开探活）、`GET /readyz`（公开就绪探针，检查 SQLite 可读）、`GET /v1/health`（需 Bearer 鉴权）与 `GET /v1/meta`（机器可读契约）；错误统一返回 `{"error": {"code", "message", "request_id", "upstream_status", "upgrade_url"}}`，不直接透传上游错误。
+上表中 `/v1/oss/search` 已实现 GitHub 仓库查询（`provider=github&repository=owner/name`）、Release 列表（`kind=releases`）、按 commit SHA 的代码文件读取（`kind=code`）、OSV 漏洞查询（`provider=osv&ecosystem=...&package=...&version=...`）与 deps.dev 包查询（`provider=deps.dev&ecosystem=...&package=...&version=...`）；`/v1/scholar/search` 已实现 OpenAlex 检索（`provider=openalex&query=...`）；`/v1/ecommerce/search` 已实现 Amazon US 公开页价格快照（`provider=amazon_page&marketplace=amazon_us&asin=...`，当日缓存与熔断、页面 ASIN/币种守卫、`availability` 可售性字段）；`/v1/ecommerce/listing` 已实现 listing 页变体矩阵（不返回价格，矩阵缺失即 `parse_failed`）；`/v1/egress` 已实现需鉴权的出口自检（固定上游、进程内 60 秒缓存）；`/v1/web/search` 已实现 SearXNG 与 DeepSeek Search 两个发现层来源；`/v1/fetch` 已实现受控抓取与正文提取。仅 `/v1/rag/query` 尚未实现。实现时应先写请求/响应 schema 和错误约定，再逐个接入数据源。当前已提供基础骨架：`GET /healthz`（公开探活）、`GET /readyz`（公开就绪探针，检查 SQLite 可读）、`GET /v1/health`（需 Bearer 鉴权）与 `GET /v1/meta`（机器可读契约）；错误统一返回 `{"error": {"code", "message", "request_id", "upstream_status", "upgrade_url"}}`，不直接透传上游错误。
 
 OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached` 与 `metadata`；仓库结果另有 `full_name`、`default_branch` 等字段，Release 结果给出 `tag_name`、`published_at` 与正文，代码结果给出 `repository`、`commit_sha`、`path`、UTF-8 `content` 与永久链接，OSV 结果给出 `vulnerabilities`（含 `id`、`url`、`aliases` 与按查询包过滤的 `fixed_versions`），deps.dev 结果给出 `published_at`、`is_default`、`licenses` 与 `dependencies`。学术结果给出 OpenAlex `id`、`doi`（归一为小写裸 DOI）、`publication_year`、`authors`、`open_access_url` 与 `is_open_access`，并按 DOI 去重；只有标记为开放获取且为 http(s) 的链接才会写入 `open_access_url`。信封同时给出 `sources`、`degraded`、`partial` 与空结果时的 `reason`，便于后续多源降级。
 
@@ -138,7 +140,7 @@ OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached`
 
 ### 6.1 已实现的缓存与限流
 
-`app/store/` 提供 SQLite TTL 缓存与任务队列表，缓存按数据源分级：GitHub 仓库 10 分钟、Release 5 分钟、按 commit SHA 的代码快照长期保存（内容不可变）、OSV 与 deps.dev 1 小时、OpenAlex 24 小时、网页搜索 6 小时、抓取正文 24 小时。命中时结果标 `cached: true` 并保留原始 `fetched_at`；条目过期后若上游返回 429/5xx/超时，返回旧值并同时标 `cached: true` 与 `stale: true`；404、参数错误与解析失败不回退旧值，避免把已删除资源伪装成可用数据。
+`app/store/` 提供 SQLite TTL 缓存与任务队列表，缓存按数据源分级：GitHub 仓库 10 分钟、Release 5 分钟、按 commit SHA 的代码快照长期保存（内容不可变）、OSV 与 deps.dev 1 小时、OpenAlex 24 小时、网页搜索 6 小时、抓取正文 24 小时、电商搜索与 listing 矩阵当日有效（到 UTC 零点）。命中时结果标 `cached: true` 并保留原始 `fetched_at`；条目过期后若上游返回 429/5xx/超时，返回旧值并同时标 `cached: true` 与 `stale: true`；404、参数错误与解析失败不回退旧值，避免把已删除资源伪装成可用数据。
 
 调用方限流按 token 指纹分桶，默认 60 次/分钟（`RATE_LIMIT_PER_MINUTE`，0 关闭），超限返回 429 与 `Retry-After`。上游限流按 provider 分桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`，默认 60），桶空时短暂等待而非直接失败，避免冷缓存批量刷新被误判为故障。两项限流均为进程内状态，与单 worker 部署一致。
 
@@ -156,9 +158,12 @@ OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached`
 - 每次 DNS 解析及每次重定向后重新检查全部目标 IP；连接直接使用已校验 IP，TLS 保留原主机名做 SNI，Host 头保留原域名，避免 DNS rebinding；
 - 限制响应大小（`FETCH_MAX_BYTES`）、正文长度（`FETCH_MAX_TEXT_CHARS`）、下载时长与重定向次数（3 跳）；
 - 不在错误信息或日志中泄露 API Key、请求签名和响应头中的敏感信息；
+- `/v1/egress` 只访问部署期配置的固定上游，不接受调用方 URL，因此不引入新的 SSRF 面；日志只记出口国家，不记完整 IP；响应中的 `source_url` 去掉 userinfo 与查询串，避免回显部署期凭据；
 - SearXNG 与管理接口不直接暴露公网；
 - 遵守 robots、站点条款、版权、数据展示和缓存要求，不绕过验证码、反爬或付费墙。
 
 ## 8. 可观测性与验收
 
 至少记录请求量、缓存命中率、上游状态码、限流次数、正文提取成功率、P50/P95 延迟和每个上游的成功查询成本。评测方法及分阶段验收条件见 [roadmap.md](roadmap.md)。
+
+第三方 `httpx` 的 INFO 请求日志默认关闭（压到 WARNING）：避免带查询串的上游 URL 进入日志；上游请求失败仍由各适配器记录状态码与原因。

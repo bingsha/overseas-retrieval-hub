@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app import __version__
-from app.api.deps import enforce_rate_limit, require_token
-from app.models.health import HealthResponse, ReadinessChecks, ReadinessResponse
+from app.api.deps import enforce_rate_limit, get_egress_service, require_token
+from app.models.health import EgressResponse, HealthResponse, ReadinessChecks, ReadinessResponse
+from app.services.egress import EgressService
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -69,3 +70,16 @@ def _database_readable(db_path: Path) -> bool:
 )
 async def health() -> HealthResponse:
     return _health()
+
+
+@router.get(
+    "/v1/egress",
+    response_model=EgressResponse,
+    summary="Report the gateway egress IP and country",
+    dependencies=[Depends(require_token), Depends(enforce_rate_limit)],
+)
+async def egress(
+    service: Annotated[EgressService, Depends(get_egress_service)],
+) -> EgressResponse:
+    """部署后确认出口地区；固定上游、进程内短缓存，不写 SQLite。"""
+    return await service.check()

@@ -26,6 +26,7 @@ def snapshot(
     page_price: float | None = 29.99,
     promo_type: str = "none",
     promo_text: str | None = None,
+    availability: str = "unknown",
     fetched_at: datetime = NOW,
 ) -> EcommerceSnapshot:
     return EcommerceSnapshot(
@@ -38,6 +39,7 @@ def snapshot(
         promo_type=promo_type,
         promo_text=promo_text,
         estimated_final_price=None,
+        availability=availability,
         field_status={"page_price": "ok"},
         captured_at=fetched_at,
         fetched_at=fetched_at,
@@ -90,6 +92,63 @@ def test_save_and_previous_roundtrip(store: SnapshotStore) -> None:
     assert previous.page_price == 24.99
     assert previous.source_url.endswith(f"/dp/{ASIN}")
     assert previous.fetched_at == NOW
+
+
+def test_availability_roundtrip(store: SnapshotStore) -> None:
+    store.save(snapshot(availability="in_stock"))
+
+    latest = store.latest_per_asin(since=NOW - timedelta(days=1))
+
+    assert [item.availability for item in latest] == ["in_stock"]
+
+
+def test_legacy_row_with_null_availability_reads_unknown(
+    store: SnapshotStore, tmp_path: Path
+) -> None:
+    store.save(snapshot(fetched_at=NOW - timedelta(days=1)))
+    with closing(sqlite3.connect(tmp_path / "retrieval.db")) as conn:
+        conn.execute("UPDATE ecommerce_snapshots SET availability = NULL")
+        conn.commit()
+
+    previous = store.previous("amazon_us", ASIN, before=NOW + timedelta(minutes=1))
+
+    assert previous is not None
+    assert previous.availability == "unknown"
+
+
+def test_schema_upgrades_v3_database_with_availability_column(tmp_path: Path) -> None:
+    db_path = tmp_path / "retrieval.db"
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(
+            "CREATE TABLE ecommerce_snapshots ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, marketplace TEXT NOT NULL, "
+            "asin TEXT NOT NULL, title TEXT, list_price REAL, page_price REAL, "
+            "currency TEXT, package_count INTEGER NOT NULL DEFAULT 1, "
+            "promo_type TEXT NOT NULL, promo_text TEXT, estimated_final_price REAL, "
+            "field_status TEXT NOT NULL, captured_at TEXT NOT NULL, fetched_at TEXT NOT NULL, "
+            "source TEXT NOT NULL, source_url TEXT NOT NULL);"
+            "INSERT INTO ecommerce_snapshots "
+            "(marketplace, asin, title, page_price, currency, package_count, promo_type, "
+            "field_status, captured_at, fetched_at, source, source_url) "
+            "VALUES ('amazon_us', 'B0EXAMPLE1', 'Example Widget', 29.99, 'USD', 1, 'none', "
+            "'{\"page_price\": \"ok\"}', '2026-12-01T00:00:00+00:00', "
+            "'2026-12-01T00:00:00+00:00', 'amazon_page', "
+            "'https://www.amazon.com/dp/B0EXAMPLE1');"
+            "PRAGMA user_version = 3;"
+        )
+
+    init_db(db_path)
+    init_db(db_path)
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(ecommerce_snapshots)")}
+    assert "availability" in columns
+
+    previous = SnapshotStore(db_path).previous("amazon_us", ASIN, before=NOW)
+    assert previous is not None
+    assert previous.availability == "unknown"
 
 
 def test_previous_excludes_snapshots_at_or_after_boundary(store: SnapshotStore) -> None:
@@ -149,6 +208,24 @@ def test_notified_state_roundtrip_and_upsert(store: SnapshotStore) -> None:
     notified = store.get_notified("amazon_us", ASIN)
     assert notified is not None
     assert notified.page_price == 24.99
+
+
+def test_legacy_notified_payload_without_availability_validates(
+    store: SnapshotStore, tmp_path: Path
+) -> None:
+    legacy = snapshot().model_dump_json().replace(',"availability":"unknown"', "")
+    with closing(sqlite3.connect(tmp_path / "retrieval.db")) as conn:
+        conn.execute(
+            "INSERT INTO ecommerce_notified_state (marketplace, asin, payload, updated_at) "
+            "VALUES (?, ?, ?, ?)",
+            ("amazon_us", ASIN, legacy, NOW.isoformat()),
+        )
+        conn.commit()
+
+    notified = store.get_notified("amazon_us", ASIN)
+
+    assert notified is not None
+    assert notified.availability == "unknown"
 
 
 def test_notified_state_is_scoped_to_asin(store: SnapshotStore) -> None:

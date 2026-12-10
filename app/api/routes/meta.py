@@ -73,9 +73,11 @@ async def api_meta() -> ApiMetaResponse:
         service_version=__version__,
         endpoints=[
             EndpointSpec(path="/v1/health"),
+            EndpointSpec(path="/v1/egress"),
             EndpointSpec(path="/v1/oss/search", params=_OSS_PARAMS),
             EndpointSpec(path="/v1/scholar/search", params=_SCHOLAR_PARAMS),
             EndpointSpec(path="/v1/ecommerce/search", params=_ECOMMERCE_PARAMS),
+            EndpointSpec(path="/v1/ecommerce/listing", params=_ECOMMERCE_PARAMS),
             EndpointSpec(path="/v1/web/search", params=_WEB_SEARCH_PARAMS),
             EndpointSpec(path="/v1/fetch", params=_FETCH_PARAMS),
         ],

@@ -46,7 +46,9 @@ def test_meta_reports_contract(client: TestClient) -> None:
     assert body["service_version"] == __version__
     endpoints = {endpoint["path"]: endpoint for endpoint in body["endpoints"]}
     assert set(endpoints) == {
+        "/v1/ecommerce/listing",
         "/v1/ecommerce/search",
+        "/v1/egress",
         "/v1/fetch",
         "/v1/health",
         "/v1/oss/search",
@@ -83,6 +85,14 @@ def test_meta_reports_contract(client: TestClient) -> None:
     assert ecommerce_params["provider"]["enum"] == ["amazon_page"]
     assert ecommerce_params["marketplace"]["enum"] == ["amazon_us"]
     assert ecommerce_params["asin"]["required"] is True
+
+    listing_params = {
+        param["name"]: param for param in endpoints["/v1/ecommerce/listing"]["params"]
+    }
+    assert set(listing_params) == {"provider", "marketplace", "asin", "refresh"}
+    assert listing_params["asin"]["required"] is True
+
+    assert endpoints["/v1/egress"]["params"] == []
 
     web_params = {param["name"]: param for param in endpoints["/v1/web/search"]["params"]}
     assert set(web_params) == {"provider", "query", "language", "limit"}

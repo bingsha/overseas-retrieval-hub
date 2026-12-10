@@ -13,6 +13,11 @@ from app.config import Settings
 from app.errors import ApiError, ErrorCode
 from app.rate_limit import CallerRateLimiter, UpstreamLimiter
 from app.services.ecommerce import EcommerceService, build_ecommerce_service
+from app.services.ecommerce_listing import (
+    EcommerceListingService,
+    build_ecommerce_listing_service,
+)
+from app.services.egress import EgressService
 from app.services.fetch import FetchService, build_fetch_service
 from app.services.oss import OssService, build_oss_service
 from app.services.scholar import ScholarService, build_scholar_service
@@ -62,12 +67,31 @@ def get_ecommerce_service(request: Request) -> EcommerceService:
     )
 
 
+def get_ecommerce_listing_service(request: Request) -> EcommerceListingService:
+    return build_ecommerce_listing_service(
+        request.app.state.http_client,
+        get_settings(request),
+        cache=get_cache_store(request),
+        limiter=get_upstream_limiter(request),
+        robots_cache=request.app.state.robots_cache,
+    )
+
+
 def get_web_search_service(request: Request) -> WebSearchService:
     return build_web_search_service(
         request.app.state.http_client,
         get_settings(request),
         cache=get_cache_store(request),
         limiter=get_upstream_limiter(request),
+    )
+
+
+def get_egress_service(request: Request) -> EgressService:
+    settings = get_settings(request)
+    return EgressService(
+        request.app.state.http_client,
+        url=settings.egress_url,
+        cache=request.app.state.egress_cache,
     )
 
 

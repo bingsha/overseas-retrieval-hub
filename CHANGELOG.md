@@ -7,6 +7,12 @@
 
 ### Added
 
+- `GET /v1/ecommerce/listing`：父 ASIN 的变体矩阵（维度顺序、子 ASIN 与维度取值），
+  不返回价格；无矩阵数据或结构不符返回 `parse_failed`，当日缓存与 `refresh` 语义同 search。
+- `GET /v1/egress`：需鉴权的出口自检，返回出口 IP、国家/地区与采集时间；
+  固定上游（可用 `EGRESS_URL` 覆盖）、进程内 60 秒缓存，不写 SQLite，日志只记国家。
+- 电商快照新增顶层 `availability`（`in_stock | ship_blocked | unknown`，默认 `unknown`），
+  `field_status` 值域不变；SQLite schema 升级到 v4，旧行与旧通知 payload 仍可读取。
 - `GET /v1/web/search`：通用网页发现，支持 `provider=searxng`（`SEARXNG_BASE_URL`）
   与 `provider=deepseek`（`DEEPSEEK_API_KEY`）；结果保留标题、URL、摘要、发布时间
   与上游排序信号，6 小时缓存，空结果带 `reason`。
@@ -17,6 +23,9 @@
 
 ### Changed
 
+- 亚马逊取价加固：200 响应只有「存在 `productTitle` + 未命中验证码/中间页特征」才算有效页，
+  否则返回 503 `access_blocked` 并当日熔断；页面 ASIN 不符、价格币种非 USD、响应超字节上限
+  返回 502 `parse_failed`，不给错价；适配器改为流式读取并按 `HTTP_TIMEOUT_SECONDS` 控制总预算。
 - 飞书电商提醒卡片改为分栏布局：每日汇总按商品左右分栏、异常独立分区，
   变更卡按涨跌配色；长标题不再挤压价格列。
 - 健康探针告警改为飞书交互卡片，新增 `orh-health-probe --test` 接入验证；

@@ -27,6 +27,7 @@ from app.logging_config import request_id_var, setup_logging
 from app.models.errors import ErrorDetail, ErrorEnvelope
 from app.rate_limit import CallerRateLimiter, UpstreamLimiter
 from app.services.ecommerce import CircuitBreaker
+from app.services.egress import EgressCache
 from app.store.cache import CacheStore
 from app.store.schema import init_db
 
@@ -121,6 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 熔断与 robots 缓存必须跨请求存活：service 每请求新建，状态放 app.state。
         application.state.ecommerce_breaker = CircuitBreaker()
         application.state.robots_cache = RobotsCache()
+        application.state.egress_cache = EgressCache()
         application.state.http_client = build_http_client(resolved)
         try:
             yield

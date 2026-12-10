@@ -12,16 +12,24 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 
 from bs4 import BeautifulSoup
 
+from app.adapters.amazon_signals import (
+    currency_from_text,
+    decimal_or_none,
+    money_to_float,
+    page_asin_signals,
+    parse_money_text,
+)
 from app.models.ecommerce import EcommerceSnapshot, FieldHealth, PromoType
 
 logger = logging.getLogger("app.adapters.amazon_parse")
 
-_MONEY_RE = re.compile(r"^[$£€]?([\d,]+(?:\.\d+)?)$")
+__all__ = ["page_asin_signals", "parse_product_page"]
+
 _COUPON_PERCENT_RE = re.compile(r"save\s+(\d{1,2})%\s+with\s+coupon", re.IGNORECASE)
 _COUPON_ABSOLUTE_RE = re.compile(r"apply\s+\$([\d,.]+)\s+coupon", re.IGNORECASE)
 _DEAL_PERCENT_RE = re.compile(r"(\d{1,2})%\s+off", re.IGNORECASE)
@@ -65,6 +73,10 @@ def parse_product_page(
     promo = _extract_promo(soup)
     package_count = _extract_package_count(soup)
     estimated = _estimate_final_price(page_price, promo)
+    # 有效页上解析出 USD 价格才视为可售；其余一律 unknown（ship_blocked 留待 M4-b）。
+    availability = (
+        "in_stock" if page_price.value is not None and currency.value == "USD" else "unknown"
+    )
 
     return EcommerceSnapshot(
         marketplace="amazon_us",
@@ -77,6 +89,7 @@ def parse_product_page(
         promo_type=promo.promo_type,
         promo_text=promo.promo_text,
         estimated_final_price=estimated,
+        availability=availability,
         field_status=_build_field_status(
             title=title,
             page_price=page_price,
@@ -154,23 +167,6 @@ def _offer_dicts(product: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
-def _decimal_or_none(value: Any) -> Decimal | None:
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return None
-    try:
-        return Decimal(str(value).replace(",", "").strip())
-    except InvalidOperation:
-        return None
-
-
-def _money_to_float(value: Any) -> float | None:
-    """Normalise a price candidate; returns None for absent/unparsable input."""
-    decimal = _decimal_or_none(value)
-    if decimal is None or not decimal.is_finite() or decimal <= 0:
-        return None
-    return float(decimal)
-
-
 def _dom_text(value: Any) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
@@ -186,23 +182,6 @@ def _offscreen_prices(soup: BeautifulSoup, *, exclude_strikethrough: bool) -> li
         if text:
             texts.append(text)
     return texts
-
-
-def _parse_money_text(text: str) -> float | None:
-    match = _MONEY_RE.match(text.strip())
-    if match is None:
-        return None
-    return _money_to_float(match.group(1))
-
-
-def _currency_from_symbol(text: str) -> str | None:
-    if text.startswith("$"):
-        return "USD"
-    if text.startswith("£"):
-        return "GBP"
-    if text.startswith("€"):
-        return "EUR"
-    return None
 
 
 def _title_signals(jsonld: list[dict[str, Any]], soup: BeautifulSoup) -> list[_Signal]:
@@ -222,13 +201,13 @@ def _page_price_signals(jsonld: list[dict[str, Any]], soup: BeautifulSoup) -> li
     signals: list[_Signal] = []
     for product in jsonld:
         for offer in _offer_dicts(product):
-            price = _money_to_float(offer.get("price"))
+            price = money_to_float(offer.get("price"))
             if price is None:
-                price = _money_to_float(offer.get("lowPrice"))
+                price = money_to_float(offer.get("lowPrice"))
             if price is not None:
                 signals.append(_Signal(price, "jsonld"))
     for text in _offscreen_prices(soup, exclude_strikethrough=True):
-        price = _parse_money_text(text)
+        price = parse_money_text(text)
         if price is not None:
             signals.append(_Signal(price, "dom"))
             break
@@ -245,7 +224,7 @@ def _list_price_signals(jsonld: list[dict[str, Any]], soup: BeautifulSoup) -> li
         text = _dom_text(offscreen.get_text()) if offscreen else None
         if text is None:
             continue
-        price = _parse_money_text(text)
+        price = parse_money_text(text)
         if price is not None:
             signals.append(_Signal(price, "dom"))
             break
@@ -258,9 +237,9 @@ def _currency_signals(jsonld: list[dict[str, Any]], soup: BeautifulSoup) -> list
         for offer in _offer_dicts(product):
             value = _dom_text(offer.get("priceCurrency"))
             if value:
-                signals.append(_Signal(value, "jsonld"))
+                signals.append(_Signal(value.upper(), "jsonld"))
     for text in _offscreen_prices(soup, exclude_strikethrough=True):
-        currency = _currency_from_symbol(text)
+        currency = currency_from_text(text)
         if currency is not None:
             signals.append(_Signal(currency, "dom"))
             break
@@ -364,7 +343,7 @@ def _coupon_absolute(text: str | None) -> Decimal | None:
     match = _COUPON_ABSOLUTE_RE.search(text)
     if match is None:
         return None
-    return _decimal_or_none(match.group(1))
+    return decimal_or_none(match.group(1))
 
 
 def _round_price(value: Decimal | float) -> float:

@@ -1,22 +1,26 @@
 """Amazon public product-page adapter (no login, no captcha bypass, no retry on 503).
 
-约束见 ``docs/ecommerce-monitoring.md`` 第 2.1 节：
+约束见 ``docs/ecommerce-monitoring.md`` 第 2.1 节与 ``docs/amazon-price-hardening.md``：
 - 只访问公开商品页；robots.txt disallow 的路径直接跳过并记录原因；
-- 上游 503/疑似验证码时抛出可熔断错误，由服务层当日熔断，本适配器不重试；
-- 429 与网络超时按统一重试策略最多重试 2 次（带退避），最终仍失败才映射错误；
+- 只有「HTTP 200 + 未命中拦截特征 + 存在 productTitle」才算有效商品页；
+- 页面 ASIN 与请求 ASIN 不符、币种非 USD、响应超字节上限一律拒绝，不给错价；
+- 503/拦截页抛出可熔断错误（``access_blocked``），本适配器不重试；
+- 429 与网络超时在总预算内最多重试 2 次（带退避）；
 - 解析细节全部委托给纯函数模块 ``amazon_parse``。
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import time
 from datetime import UTC, datetime
 from urllib.robotparser import RobotFileParser
 
 import httpx
 
-from app.adapters.amazon_parse import parse_product_page
+from app.adapters.amazon_parse import page_asin_signals, parse_product_page
 from app.errors import ApiError, ErrorCode
 from app.http_client import _backoff
 from app.models.ecommerce import EcommerceSnapshot
@@ -26,15 +30,22 @@ logger = logging.getLogger("app.adapters.amazon_page")
 ROBOTS_TTL_SECONDS = 24 * 60 * 60
 MAX_RETRIES = 2
 PRODUCT_PATH_TEMPLATE = "/dp/{asin}"
-CAPTCHA_MARKERS = (
+PRODUCT_TITLE_RE = re.compile(r'id=["\']productTitle["\']', re.IGNORECASE)
+# 拦截特征：验证码、自动化访问声明与 Continue shopping 中间页。
+INTERCEPTION_MARKERS = (
+    "to continue, please click the continue shopping",
+    "/errors_page/validatecaptcha",
     "api-services-support@amazon.com",
     "to discuss automated access",
     "enter the characters you see below",
 )
+INTERCEPTION_SCAN_CHARS = 20_000
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/124.0 Safari/537.36"
 )
+# 单独保存时钟引用，测试可只替换本模块预算时钟而不影响全局 time/asyncio。
+_monotonic = time.monotonic
 
 
 class RobotsCache:
@@ -65,13 +76,50 @@ class AmazonPageAdapter:
         client: httpx.AsyncClient,
         *,
         base_url: str = "https://www.amazon.com",
+        max_bytes: int = 2_000_000,
+        timeout_seconds: float = 20.0,
         robots_cache: RobotsCache | None = None,
     ) -> None:
         self._client = client
         self._base_url = base_url.rstrip("/")
+        self._max_bytes = max_bytes
+        self._timeout_seconds = timeout_seconds
         self._robots_cache = robots_cache if robots_cache is not None else RobotsCache()
 
     async def fetch(self, *, marketplace: str, asin: str) -> EcommerceSnapshot:
+        now = datetime.now(UTC)
+        html = await self.fetch_page_html(marketplace=marketplace, asin=asin)
+        self._ensure_page_asin(html, asin)
+        snapshot = parse_product_page(
+            html,
+            asin=asin,
+            source_url=self.product_url(asin),
+            captured_at=now,
+            fetched_at=now,
+        )
+        if snapshot.page_price is not None and (
+            snapshot.currency != "USD" or snapshot.field_status.get("currency") == "partial"
+        ):
+            logger.warning(
+                "amazon page price currency is missing, non-USD, or conflicting",
+                extra={
+                    "asin": asin,
+                    "currency": snapshot.currency,
+                    "currency_status": snapshot.field_status.get("currency"),
+                },
+            )
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "amazon page price currency is missing, non-USD, or conflicting",
+            )
+        return snapshot
+
+    async def fetch_page_html(self, *, marketplace: str, asin: str) -> str:
+        """Fetch a validated product page and return its HTML body.
+
+        listing 变体矩阵与单品快照共用这里的 robots、页面有效性与字节/耗时约束。
+        """
         if marketplace != "amazon_us":
             raise ApiError(
                 400,
@@ -79,41 +127,72 @@ class AmazonPageAdapter:
                 f"unsupported marketplace: {marketplace}; expected amazon_us",
             )
 
-        robots = await self._load_robots()
-        if robots is not None and not robots.can_fetch(USER_AGENT, self._product_url(asin)):
-            logger.warning(
-                "robots.txt disallows product page; skipping fetch",
-                extra={"path": PRODUCT_PATH_TEMPLATE.format(asin=asin)},
-            )
+        deadline = _monotonic() + self._timeout_seconds
+        try:
+            robots = await self._load_robots(deadline=deadline)
+            if robots is not None and not robots.can_fetch(USER_AGENT, self.product_url(asin)):
+                logger.warning(
+                    "robots.txt disallows product page; skipping fetch",
+                    extra={"path": PRODUCT_PATH_TEMPLATE.format(asin=asin)},
+                )
+                raise ApiError(
+                    503,
+                    ErrorCode.ROBOTS_BLOCKED,
+                    "robots.txt disallows fetching this path",
+                )
+
+            html = await self._get_product_html(asin, deadline=deadline)
+        except httpx.InvalidURL as exc:
+            logger.error("Amazon base URL is invalid")
             raise ApiError(
                 503,
-                ErrorCode.ROBOTS_BLOCKED,
-                "robots.txt disallows fetching this path",
-            )
+                ErrorCode.SERVER_MISCONFIGURED,
+                "Amazon base URL is invalid",
+            ) from exc
+        self._ensure_product_page(html)
+        return html
 
-        now = datetime.now(UTC)
-        response = await self._get_product_page(asin)
-        return parse_product_page(
-            response.text,
-            asin=asin,
-            source_url=self._product_url(asin),
-            captured_at=now,
-            fetched_at=now,
-        )
-
-    def _product_url(self, asin: str) -> str:
+    def product_url(self, asin: str) -> str:
         return f"{self._base_url}{PRODUCT_PATH_TEMPLATE.format(asin=asin)}"
 
-    async def _get_product_page(self, asin: str) -> httpx.Response:
-        """GET the product page; retry only 429 and network failures.
+    async def _get_product_html(self, asin: str, *, deadline: float) -> str:
+        """GET the product page; retry only 429 and network failures within budget.
 
-        503 与验证码页面是熔断触发条件，重试只会加剧上游压力，因此立即上抛。
+        503 与拦截页是熔断触发条件，重试只会加剧上游压力，因此立即上抛。
         """
-        url = self._product_url(asin)
+        url = self.product_url(asin)
         headers = {"User-Agent": USER_AGENT, "Accept-Language": "en-US"}
         for attempt in range(MAX_RETRIES + 1):
+            remaining = deadline - _monotonic()
+            if remaining <= 0:
+                raise ApiError(
+                    504,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "Amazon product page time budget exhausted",
+                )
             try:
-                response = await self._client.get(url, headers=headers)
+                async with self._client.stream(
+                    "GET", url, headers=headers, timeout=remaining
+                ) as response:
+                    status = response.status_code
+                    if status == 429:
+                        if attempt >= MAX_RETRIES:
+                            raise ApiError(
+                                503,
+                                ErrorCode.UPSTREAM_RATE_LIMITED,
+                                "Amazon rate limited the product page request",
+                                upstream_status=429,
+                            )
+                    elif status == 200:
+                        return await self._read_limited(response, deadline=deadline)
+                    else:
+                        self._raise_for_status(status)
+            except httpx.DecodingError as exc:
+                raise ApiError(
+                    502,
+                    ErrorCode.PARSE_FAILED,
+                    "amazon product page could not be decoded",
+                ) from exc
             except httpx.TimeoutException as exc:
                 if attempt >= MAX_RETRIES:
                     raise ApiError(
@@ -128,36 +207,92 @@ class AmazonPageAdapter:
                         ErrorCode.UPSTREAM_UNAVAILABLE,
                         "Amazon product page request failed",
                     ) from exc
-            else:
-                if response.status_code == 429:
-                    if attempt >= MAX_RETRIES:
-                        raise ApiError(
-                            503,
-                            ErrorCode.UPSTREAM_RATE_LIMITED,
-                            "Amazon rate limited the product page request",
-                            upstream_status=429,
-                        )
-                    await response.aclose()
-                else:
-                    return self._checked_response(response)
+            except httpx.HTTPError as exc:
+                raise ApiError(
+                    502,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "Amazon product page request failed",
+                ) from exc
             await _backoff(attempt)
         raise RuntimeError("retry loop exhausted without returning a response")
 
-    @staticmethod
-    def _checked_response(response: httpx.Response) -> httpx.Response:
-        status = response.status_code
-        if status == 200:
-            body = response.text
-            lowered = body[:20000].lower()
-            if any(marker in lowered for marker in CAPTCHA_MARKERS):
-                logger.warning("amazon returned a captcha-like page")
+    async def _read_limited(self, response: httpx.Response, *, deadline: float) -> str:
+        """Read the body under a hard byte cap and the total time budget.
+
+        超过字节上限即失败，不截断；慢速滴流响应也必须在预算耗尽时停止，
+        否则单次请求会远超 ``HTTP_TIMEOUT_SECONDS``。
+        """
+        chunks: list[bytes] = []
+        total = 0
+        iterator = response.aiter_bytes()
+        while True:
+            remaining = deadline - _monotonic()
+            if remaining <= 0:
                 raise ApiError(
-                    503,
+                    504,
                     ErrorCode.UPSTREAM_UNAVAILABLE,
-                    "amazon returned a captcha-like page",
-                    upstream_status=503,
+                    "Amazon product page time budget exhausted while reading",
                 )
-            return response
+            try:
+                chunk = await asyncio.wait_for(iterator.__anext__(), timeout=remaining)
+            except StopAsyncIteration:
+                break
+            except TimeoutError as exc:
+                raise ApiError(
+                    504,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "Amazon product page time budget exhausted while reading",
+                ) from exc
+            total += len(chunk)
+            if total > self._max_bytes:
+                raise ApiError(
+                    502,
+                    ErrorCode.PARSE_FAILED,
+                    f"Amazon product page exceeds the {self._max_bytes}-byte limit",
+                )
+            chunks.append(chunk)
+        body = b"".join(chunks)
+        try:
+            return body.decode(response.charset_encoding or "utf-8", errors="replace")
+        except LookupError:
+            return body.decode("utf-8", errors="replace")
+
+    def _ensure_product_page(self, html: str) -> None:
+        """A 200 response is only a product page when both checks pass."""
+        lowered = html[:INTERCEPTION_SCAN_CHARS].lower()
+        if any(marker in lowered for marker in INTERCEPTION_MARKERS):
+            logger.warning("amazon returned an interstitial or captcha page")
+            raise ApiError(
+                503,
+                ErrorCode.ACCESS_BLOCKED,
+                "amazon returned an interstitial or captcha page",
+            )
+        if PRODUCT_TITLE_RE.search(html) is None:
+            logger.warning("amazon page lacks productTitle; treated as invalid")
+            raise ApiError(
+                503,
+                ErrorCode.ACCESS_BLOCKED,
+                "amazon page is not a valid product page",
+            )
+
+    @staticmethod
+    def _ensure_page_asin(html: str, asin: str) -> None:
+        """Reject redirects and parent pages: every page signal must match the request."""
+        requested = asin.strip().upper()
+        signals = page_asin_signals(html)
+        if not signals or any(signal != requested for signal in signals):
+            logger.warning(
+                "amazon page ASIN mismatch or missing",
+                extra={"asin": requested, "page_asins": signals},
+            )
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "amazon page ASIN does not match the requested ASIN",
+            )
+
+    @staticmethod
+    def _raise_for_status(status: int) -> None:
         if status == 404:
             raise ApiError(
                 404,
@@ -180,7 +315,7 @@ class AmazonPageAdapter:
             upstream_status=status,
         )
 
-    async def _load_robots(self) -> RobotFileParser | None:
+    async def _load_robots(self, *, deadline: float) -> RobotFileParser | None:
         """Return a cached robots parser, or None when unavailable.
 
         robots.txt 本身抓取失败按 fail-open 处理并告警：文档只要求
@@ -190,9 +325,18 @@ class AmazonPageAdapter:
         if cached is not None:
             return cached
 
+        remaining = deadline - _monotonic()
+        if remaining <= 0:
+            logger.warning("time budget exhausted before robots.txt; proceeding fail-open")
+            return None
+
         robots_url = f"{self._base_url}/robots.txt"
         try:
-            response = await self._client.get(robots_url, headers={"User-Agent": USER_AGENT})
+            response = await self._client.get(
+                robots_url,
+                headers={"User-Agent": USER_AGENT},
+                timeout=remaining,
+            )
             response.raise_for_status()
         except httpx.HTTPError as exc:
             logger.warning("robots.txt fetch failed; proceeding fail-open", exc_info=exc)

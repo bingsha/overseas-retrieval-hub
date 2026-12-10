@@ -19,6 +19,7 @@ ASIN = "B0EXAMPLE1"
 PARAMS = {"marketplace": "amazon_us", "asin": ASIN}
 
 PRODUCT_HTML = (
+    '<input type="hidden" id="ASIN" name="ASIN" value="{asin}">'
     '<script type="application/ld+json">'
     '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
     '"offers":{"@type":"Offer","price":"29.99","priceCurrency":"USD"}}'
@@ -27,7 +28,26 @@ PRODUCT_HTML = (
     '<span class="a-price a-text-price"><span class="a-offscreen">$39.99</span></span>'
     '<span class="a-price"><span class="a-offscreen">$29.99</span></span>'
 )
+LISTING_HTML = (
+    '<input type="hidden" id="ASIN" name="ASIN" value="{asin}">'
+    '<span id="productTitle">Example Parent Listing</span>'
+    '<script type="application/json" id="twister-data">'
+    '{"dataToReturn": {'
+    '"dimensions": ["Color", "Size"],'
+    '"dimensionValuesDisplayData": {'
+    '"B0CHILD001": ["1-black", "S"],'
+    '"B0CHILD002": ["1-black", "M"]}}}'
+    "</script>"
+)
 ROBOTS_OK = "User-agent: *\nDisallow: /gp/cart/\n"
+
+
+def _requested_asin(request: httpx.Request) -> str:
+    return request.url.path.rsplit("/", 1)[-1]
+
+
+def _product_response(request: httpx.Request, template: str = PRODUCT_HTML) -> httpx.Response:
+    return httpx.Response(200, text=template.replace("{asin}", _requested_asin(request)))
 
 
 def make_client(
@@ -48,7 +68,7 @@ def client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[Test
         if request.url.path == "/robots.txt":
             return httpx.Response(200, text=ROBOTS_OK)
         if request.url.path.startswith("/dp/"):
-            return httpx.Response(200, text=PRODUCT_HTML)
+            return _product_response(request)
         return httpx.Response(404, text="unexpected")
 
     with make_client(settings, monkeypatch, handler) as test_client:
@@ -83,6 +103,7 @@ def test_search_returns_snapshot(client: TestClient) -> None:
     assert snapshot["package_count"] == 1
     assert snapshot["promo_type"] == "none"
     assert snapshot["estimated_final_price"] is None
+    assert snapshot["availability"] == "in_stock"
     assert snapshot["captured_at"]
     assert snapshot["fetched_at"]
     assert snapshot["source"] == "amazon_page"
@@ -101,7 +122,7 @@ def test_search_serves_daily_cache_on_repeat(
             return httpx.Response(200, text=ROBOTS_OK)
         if request.url.path.startswith("/dp/"):
             product_calls += 1
-            return httpx.Response(200, text=PRODUCT_HTML)
+            return _product_response(request)
         return httpx.Response(404, text="unexpected")
 
     with make_client(settings, monkeypatch, handler) as test_client:
@@ -122,7 +143,7 @@ def test_search_refresh_bypasses_cache(settings: Settings, monkeypatch: pytest.M
             return httpx.Response(200, text=ROBOTS_OK)
         if request.url.path.startswith("/dp/"):
             product_calls += 1
-            return httpx.Response(200, text=PRODUCT_HTML)
+            return _product_response(request)
         return httpx.Response(404, text="unexpected")
 
     with make_client(settings, monkeypatch, handler) as test_client:
@@ -139,7 +160,7 @@ def test_search_requires_token(settings: Settings, monkeypatch: pytest.MonkeyPat
     with make_client(
         settings,
         monkeypatch,
-        lambda _request: httpx.Response(200, text=PRODUCT_HTML),
+        lambda _request: httpx.Response(200, text=PRODUCT_HTML.replace("{asin}", ASIN)),
     ) as test_client:
         response = test_client.get("/v1/ecommerce/search", params=PARAMS)
 
@@ -201,7 +222,7 @@ def test_search_maps_robots_blocked(settings: Settings, monkeypatch: pytest.Monk
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/robots.txt":
             return httpx.Response(200, text="User-agent: *\nDisallow: /dp/\n")
-        return httpx.Response(200, text=PRODUCT_HTML)
+        return httpx.Response(200, text=PRODUCT_HTML.replace("{asin}", ASIN))
 
     with make_client(settings, monkeypatch, handler) as test_client:
         response = test_client.get("/v1/ecommerce/search", params=PARAMS, headers=AUTH)
@@ -244,7 +265,7 @@ def test_robots_fetched_once_across_requests(
         if request.url.path == "/robots.txt":
             robots_calls += 1
             return httpx.Response(200, text=ROBOTS_OK)
-        return httpx.Response(200, text=PRODUCT_HTML)
+        return _product_response(request)
 
     with make_client(settings, monkeypatch, handler) as test_client:
         first = test_client.get("/v1/ecommerce/search", params=PARAMS, headers=AUTH)
@@ -255,3 +276,37 @@ def test_robots_fetched_once_across_requests(
     assert first.status_code == 200
     assert second.status_code == 200
     assert robots_calls == 1
+
+
+def test_listing_returns_variant_matrix(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent_asin = "B0PARENT01"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_OK)
+        return _product_response(request, LISTING_HTML)
+
+    with make_client(settings, monkeypatch, handler) as test_client:
+        response = test_client.get(
+            "/v1/ecommerce/listing",
+            params={"marketplace": "amazon_us", "asin": parent_asin},
+            headers=AUTH,
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["query"]["asin"] == parent_asin
+    matrix = body["results"][0]
+    assert matrix["dimensions"] == ["Color", "Size"]
+    assert matrix["variant_count"] == 2
+    assert matrix["variants"][0]["values"] == {"Color": "1-black", "Size": "S"}
+    assert "page_price" not in response.text
+
+
+def test_listing_requires_valid_asin(client: TestClient) -> None:
+    response = client.get("/v1/ecommerce/listing", params={"asin": "bad"}, headers=AUTH)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_request"

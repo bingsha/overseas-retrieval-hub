@@ -36,9 +36,9 @@ class SnapshotStore:
             conn.execute(
                 "INSERT INTO ecommerce_snapshots "
                 "(marketplace, asin, title, list_price, page_price, currency, package_count, "
-                "promo_type, promo_text, estimated_final_price, field_status, captured_at, "
-                "fetched_at, source, source_url) "
-                "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
+                "promo_type, promo_text, estimated_final_price, availability, field_status, "
+                "captured_at, fetched_at, source, source_url) "
+                "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
                 "WHERE NOT EXISTS ("
                 "  SELECT 1 FROM ecommerce_snapshots "
                 "  WHERE marketplace = ? AND asin = ? AND fetched_at = ?"
@@ -54,6 +54,7 @@ class SnapshotStore:
                     snapshot.promo_type,
                     snapshot.promo_text,
                     snapshot.estimated_final_price,
+                    snapshot.availability,
                     json.dumps(snapshot.field_status, ensure_ascii=False),
                     _format(snapshot.captured_at),
                     _format(snapshot.fetched_at),
@@ -77,8 +78,8 @@ class SnapshotStore:
         with connect(self._db_path) as conn:
             row = conn.execute(
                 "SELECT marketplace, asin, title, list_price, page_price, currency, "
-                "package_count, promo_type, promo_text, estimated_final_price, field_status, "
-                "captured_at, fetched_at, source, source_url "
+                "package_count, promo_type, promo_text, estimated_final_price, availability, "
+                "field_status, captured_at, fetched_at, source, source_url "
                 "FROM ecommerce_snapshots "
                 "WHERE marketplace = ? AND asin = ? AND fetched_at < ? "
                 "ORDER BY fetched_at DESC, id DESC LIMIT 1",
@@ -92,8 +93,8 @@ class SnapshotStore:
             rows = conn.execute(
                 "SELECT s.marketplace, s.asin, s.title, s.list_price, s.page_price, "
                 "s.currency, s.package_count, s.promo_type, s.promo_text, "
-                "s.estimated_final_price, s.field_status, s.captured_at, s.fetched_at, "
-                "s.source, s.source_url "
+                "s.estimated_final_price, s.availability, s.field_status, s.captured_at, "
+                "s.fetched_at, s.source, s.source_url "
                 "FROM ecommerce_snapshots AS s "
                 "WHERE s.fetched_at >= ? AND NOT EXISTS ("
                 "  SELECT 1 FROM ecommerce_snapshots AS later "
@@ -231,6 +232,7 @@ def _to_snapshot(row: Row) -> EcommerceSnapshot:
         promo_type=row["promo_type"],
         promo_text=row["promo_text"],
         estimated_final_price=row["estimated_final_price"],
+        availability=row["availability"] or "unknown",
         field_status=json.loads(row["field_status"]),
         captured_at=datetime.fromisoformat(row["captured_at"]),
         fetched_at=datetime.fromisoformat(row["fetched_at"]),
