@@ -1,0 +1,152 @@
+# 网页搜索层加固设计（A2 / B1 / B4 / C2 / C3）
+
+本文件是 `/v1/web/search` 在 #9 落地后的加固设计，输入是外部评审意见（本地文件 `.local/overseas-retrieval-hub-web-search-review.md`，不随仓库分发）。它只描述将要实现的目标，不代表当前已可用；实现状态以 [README.md](../README.md) 与 [roadmap.md](roadmap.md) 为准。
+
+评估结论：评审的 11 条问题与 1 项部署前提中，**6 条接纳或部分接纳**（A2、B1、B2、B4、C2、C3），**1 条只接纳文档纠偏**（A1），**A3、A4、C1、B3 与部署/升级事项待确认**（见第 5 节）。
+
+## 1. 现状（代码事实）
+
+- 路由 `GET /v1/web/search` 的 `provider` 默认 `searxng`（[web.py](../app/api/routes/web.py)），而 `SEARXNG_BASE_URL` 在 [config.py](../app/config.py) 中默认为 `None`；未配置时请求返回 503 `server_misconfigured`。
+- 服务层按 `if searxng / elif deepseek` 单选直取，没有 fallback，也没有 `provider=auto`（[web.py](../app/services/web.py)）。
+- SearXNG 适配器只取 `results`，不读取 `unresponsive_engines`；因此「引擎全部不可用」与「确实无结果」都表现为 `results: []`（[searxng.py](../app/adapters/searxng.py)）。
+- 两个 provider 的搜索结果统一写 6 小时缓存（[cache.py](../app/store/cache.py)）；`serve_cached` 当前无条件写入，空结果也会被缓存（[caching.py](../app/services/caching.py)）。
+- DeepSeek 适配器用 `lang:` 算子表达语言，查询接近 128 字符时静默省略；响应仍回显请求的 `language`（[deepseek_search.py](../app/adapters/deepseek_search.py)）。
+- DeepSeek 适配器只发送 `query`、`count`、`need_content`；官方契约还提供 `ori_question` 与 `localization`。
+- 缓存条目给 DeepSeek 记录的 `source_url` 是 `…/v1/tools/search?query=…`，但该接口只接受 POST，GET 不可访问。
+
+## 2. 评估结论
+
+| 编号 | 结论 | 依据 |
+|---|---|---|
+| A1 | **部分接纳：只改文档** | “托管搜索 API 作为可选故障切换”与代码不符；[roadmap.md](roadmap.md) 已注明“尚未自动编排，需显式指定 provider”，但 [architecture.md](architecture.md) 与 [data-sources.md](data-sources.md) 仍是旧口径。是否实现 `provider=auto` 属于产品决策，见第 5 节。 |
+| A2 | **接纳** | SearXNG 的典型故障是 HTTP 200 + 引擎超时/被封；不识别 `unresponsive_engines` 会把上游故障伪装成“无结果”，并缓存 6 小时，违反“上游失败不得返回静默空列表”。 |
+| A3 | **待确认** | 默认 `searxng` 在当前部署不可用；但改默认值属于对调用方可见的语义变更（S2），需要先定产品口径。 |
+| A4 | **待确认** | 默认 provider 缺同口径数据；Run C 依赖 SearXNG 部署，属于评测任务，不在本设计内。 |
+| B1 | **接纳** | 语言算子被省略却仍回显 `language`，调用方无法判断语言限定是否生效。 |
+| B2 | **部分接纳** | 透传 `ori_question`（Agent 场景有收益、成本为零）；不接纳 `localization`（官方参数是 IP 地址，网关没有可信的每请求 IP，且会引入隐私与滥用面）。 |
+| B3 | **待确认** | 评审引用的 `docs/baseline-2026-12-10.md` 不在仓库内，实际文件是 `.local/baseline-2026-12-10.md`；修订措辞与是否重跑需确认。 |
+| B4 | **接纳** | DeepSeek 空结果同样被缓存 6 小时，偶发空结果会被锁住；与 A2 合并为统一缓存策略。 |
+| C1 | **待确认** | 暴露 `engines` / `categories` 是新增能力，需要先明确场景（学术、新闻、中文引擎）与运维成本。 |
+| C2 | **接纳** | SearXNG 的 `score` 与 DeepSeek 的 `rerank_score` 语义不同，并列展示时应注明不可跨 provider 比较。 |
+| C3 | **接纳** | DeepSeek 的缓存 `source_url` 应改为可 GET 的文档链接，精确查询由 `source_id` 保留。 |
+
+## 3. 已接纳项设计
+
+### 3.1 SearXNG 引擎不可用识别（A2）
+
+SearXNG 的 JSON 响应可能同时给出 `results` 与 `unresponsive_engines`。后者是 `[engine, message]` 二元组的数组（部分版本也会给字符串），空 `results` 加非空 `unresponsive_engines` 表示“引擎失败”，不是“无匹配”。
+
+**行为矩阵**：
+
+| `results` | `unresponsive_engines` | 返回 | `degraded` | 写缓存 |
+|---|---|---|---|---|
+| 非空 | 空 | 200，正常结果 | `false` | 是 |
+| 非空 | 非空 | 200，正常结果 + 降级说明 | `true` | 否 |
+| 空 | 非空 | 503 `upstream_unavailable` | — | 否 |
+| 空 | 空 | 200，`results: []` + `reason` | `false` | 否 |
+
+**实现要点**：
+
+- 适配器返回结构由 `list[WebSearchResult]` 改为内部 dataclass `SearxngSearchPage(results, unresponsive_engines)`，把上游信号完整交给服务层；适配器不构造响应信封。
+- `unresponsive_engines` 按可选字段解析：字段缺失按空处理；存在但不是数组时抛 `parse_failed`（上游契约变化不猜默认值）；数组元素接受 `[engine, message]` 或字符串，其余形状跳过并记 WARNING。每条说明截断到 200 字符、最多保留 10 条，避免日志与响应被上游错误文本撑爆。
+- 降级响应复用现有 `WebSourceStatus`：`status="ok"`，`error` 写 `unresponsive engines: engine1: timeout; engine2: ...`。`sources[].error` 在 `degraded=true` 且来源仍返回结果时表示“非致命降级”，此语义写入文档。
+- 全部引擎不可用时返回 503 `upstream_unavailable`，错误信息指出是 SearXNG 引擎无响应；不把上游故障写成 `reason: no results found`。
+
+### 3.2 空结果与降级结果不缓存（A2 / B4）
+
+`serve_cached` 增加可选谓词 `cacheable: Callable[[T], bool] | None`，默认 `None` 表示维持现有行为；Web 搜索传入：
+
+```python
+cacheable=lambda response: bool(response.results) and not response.degraded and not response.partial
+```
+
+- 空结果不缓存：避免“偶发空结果被锁 6 小时”，也避免把“引擎失败”造成的空值固化。
+- `degraded` / `partial` 不缓存：避免部分引擎故障的结果覆盖整段 TTL；恢复后下一次请求即可拿到完整结果。
+- 非空且未降级的结果仍按 `web:searxng` / `web:deepseek` 的 6 小时 TTL 缓存。
+- 过期缓存的 stale 回退逻辑不变：只有已经存在的非空缓存才可能被回放。
+
+不采用“短 TTL”方案：需要引入第二套 TTL 配置，收益不抵复杂度；空结果不缓存后，重复空查询本来就会重新请求上游。
+
+### 3.3 DeepSeek 语言算子生效状态（B1）
+
+- 适配器 `_with_language` 返回 `(final_query, applied)`；`applied` 仅在调用方传了 `language` 且后缀真的加上时为 `true`。
+- 适配器返回 `DeepseekSearchPage(results, language_applied)`，服务层写入响应 `query.language_applied`。
+- 响应 `query` 增加 `language_applied: bool | null`：未传 `language` 时为 `null`；传了但省略算子时为 `false`；正常附加时为 `true`。
+- 语义：`false` 表示“查询本身未受语言限定”，调用方不能把结果当作已按语言过滤。
+
+### 3.4 `ori_question` 透传（B2 部分接纳）
+
+- `GET /v1/web/search` 增加可选参数 `question`（1–128 字符，去空白后为空按 400 处理），语义是“触发本次搜索的原始问题”。
+- 仅 `provider=deepseek` 支持：`question` 原样写入请求体 `ori_question`；`provider=searxng` 时传 `question` 返回 400 `invalid_request`，不做静默忽略。
+- `question` 写入缓存键，避免同一 `query` 在不同原始问题下复用错误缓存。
+- 响应 `query` 增加 `question: string | null` 回显，便于调用方核对缓存口径。
+- `localization` 不接入：官方参数是 IP 地址，网关无法获得可信的调用方 IP；把调用方 IP 透传给第三方搜索服务会扩大隐私面，后续如确需地区化，应单独设计。
+
+### 3.5 DeepSeek 缓存来源链接（C3）
+
+- Web 服务给 DeepSeek 缓存条目记录的 `source_url` 改为官方文档地址 `https://api-docs.deepseek.com/api/search`；精确查询仍由 `source_id="query:<query>"` 保留。
+- 结果条目的 `source_url` 不变，仍是命中的页面 URL；这是调用方核验的主要字段。
+- 文档注明：缓存条目的 `source_url` 是“上游参考链接”，对 DeepSeek 不等于可直接 GET 的查询地址。
+
+### 3.6 文档纠偏（A1 文档面 / C2）
+
+- [architecture.md](architecture.md) 第 2 节与 [data-sources.md](data-sources.md) 第 4 节把“托管搜索 API（可选故障切换）”改为“调用方通过 `provider` 显式选择；自动故障切换尚未实现”，与 [roadmap.md](roadmap.md) 的 2026-12-10 说明一致。
+- [client-guide.md](client-guide.md) 第 3.9 节补充：SearXNG 的 `score` 是引擎位置分的合并值，DeepSeek 的 `rerank_score` 是 0–3 的相关度分数，两者不可跨 provider 比较；同时补充 `language_applied`、`question` 与新的缓存口径。
+- [architecture.md](architecture.md) 第 6.1 节把“网页搜索 6 小时”补充为“仅缓存非空且未降级的结果”。
+
+## 4. 契约与兼容性影响
+
+- 新增参数 `question` 属于 S1（新增可选参数）；新增响应字段 `query.language_applied`、`query.question` 属于 S1（新增响应字段）。
+- 空结果不再命中缓存：调用方会看到同一空查询重复请求上游；响应字段不变，但缓存行为属于可感知变化，需要写入 `CHANGELOG.md`。
+- 旧缓存 payload 缺少新字段也能通过校验（新字段有默认值）；但缓存键因新增 `question` 参数而变化，升级后首次查询会回源一次，属于预期的一次性失效。
+- `sources[].error` 在 `status="ok"` 且 `degraded=true` 时表示非致命降级；不新增枚举值，避免收紧现有客户端。
+- 不新增端点，不改 `/v1` 前缀，不改变 `provider` 现有取值（`auto` 未实现）。
+
+## 5. 待确认项（未进入本次设计）
+
+| 编号 | 待确认内容 | 选项与影响 | 建议 |
+|---|---|---|---|
+| A1 | 是否实现 `provider=auto` | 实现后 SearXNG 失败自动降级到 DeepSeek，响应标 `degraded`；但会引入付费源的无感调用与成本边界问题 | 先只做文档纠偏；等 Run C 与默认 provider 定论后再评估 `auto` |
+| A3 | 默认 `provider` | 保持 `searxng`（当前部署未配置即 503）；改为 `deepseek`（对调用方可见的 S2 语义变更）；或改为必填（最显式，但破坏省略参数的调用） | 改为 `deepseek` 并记入 CHANGELOG，Run C 后再复核；或直接改必填 |
+| A4 | 是否跑 Run C | 需要先部署 SearXNG；与 Run B 同口径比较 OSS、学术、通用、电商与延迟/成本 | 部署后执行；未完成前不宣称 SearXNG 优于或劣于 DeepSeek |
+| C1 | 是否暴露 `engines` / `categories` | 能释放 SearXNG 多引擎与垂直源能力；但引擎名依赖部署配置，需要参数校验、缓存键扩展与文档维护 | 暂不暴露；等明确学术/新闻/中文场景后再加 |
+| B3 | 是否重跑 DeepSeek 直连基准 | 官方契约确认 `authority`、`rerank_score` 为必返字段；评审所述“缺失”来自旧插件裁剪，不是 API 契约 | 修订 `.local/baseline-2026-12-10.md` 措辞；如需实证，单次直连调用确认（成本低于 ¥0.01），不改仓库文档 |
+| 部署 | SearXNG 是否同机部署、由谁维护 `settings.yml` 与引擎健康度 | 内存与 CPU 可承受，但突发型 CPU 与 IP 信誉是主要风险；完整步骤见 [searxng-deployment.md](searxng-deployment.md) | 先 `provider=deepseek` 单源上线；确需多引擎覆盖时再部署 |
+| 升级 | 线上实例是否升级到含 #9 的发布 tag | 升级前 `/v1/meta` 无 web 端点；升级后需按 annotated tag 重新分发 `retrieval-hub` skill | 作为独立发布动作执行，不在本设计内 |
+
+## 6. 实施步骤
+
+1. 先写失败用例（`tests/test_web_search_api.py`）：
+   - SearXNG 空结果 + 非空 `unresponsive_engines` → 503 `upstream_unavailable`；
+   - SearXNG 有结果 + 非空 `unresponsive_engines` → 200、`degraded=true`、`sources[0].error` 非空；
+   - 空结果不缓存：连续两次请求命中两次上游（两个 provider 各一条）；
+   - 降级结果不缓存：连续两次请求命中两次上游；
+   - `language_applied` 的 `true` / `false` / `null` 三态；
+   - `question` 仅对 DeepSeek 透传，SearXNG + `question` → 400；不同 `question` 不共享缓存。
+2. 模型（[models/web.py](../app/models/web.py)）：`WebSearchQuery` 增加 `language_applied`、`question`。
+3. 缓存（[services/caching.py](../app/services/caching.py)）：`serve_cached` 增加 `cacheable` 谓词，默认保持旧行为。
+4. 适配器：
+   - [searxng.py](../app/adapters/searxng.py) 解析 `unresponsive_engines`，返回 `SearxngSearchPage`；
+   - [deepseek_search.py](../app/adapters/deepseek_search.py) 发送 `ori_question`，返回 `DeepseekSearchPage` 与 `language_applied`。
+5. 服务与路由：组装 `degraded` / `sources` / `reason`，接入 `cacheable`；路由增加 `question` 校验；[meta.py](../app/api/routes/meta.py) 增加 `question` 参数声明。
+6. 文档同步：README、[client-guide.md](client-guide.md)、[architecture.md](architecture.md)、[data-sources.md](data-sources.md)、`CHANGELOG.md`；A1 文档纠偏一并完成。
+7. 提交：`feat(web): harden searxng degradation and cache policy`（实现阶段执行，本设计不提交代码）。
+
+## 7. 验收标准
+
+- [ ] 上述新增用例全部通过，且原有 `tests/test_web_search_api.py` 的缓存命中用例仍通过。
+- [ ] 引擎全部不可用返回 503，不返回 `results: []`；部分不可用返回 200 + `degraded=true` + `sources[].error`。
+- [ ] 空结果与降级结果不写缓存；非空正常结果仍按 6 小时缓存。
+- [ ] `language_applied` 三态与 `question` 透传/拒绝行为符合第 3 节。
+- [ ] `python -m pytest`、`ruff check .`、`ruff format --check .` 通过。
+- [ ] 覆盖率门禁：`python -m pytest --cov=app --cov-report=xml:coverage.xml` 后 `python .agents/scripts/coverage_gate.py --coverage coverage.xml`，本轮改动行覆盖率 ≥ 80%。
+- [ ] `python .agents/scripts/check_version.py` 通过。
+- [ ] `git status` 只含预期文件。
+
+## 8. 不在本设计范围
+
+- `provider=auto` 自动故障切换（A1 待确认）；
+- 默认 `provider` 变更（A3 待确认）与 Run C 评测（A4 待确认）；
+- `engines` / `categories` 暴露（C1 待确认）；
+- SearXNG 部署执行、线上 tag 升级与 `retrieval-hub` skill 重新分发；部署形态与步骤见 [searxng-deployment.md](searxng-deployment.md)；
+- `/v1/fetch` 与电商链路：评审未提出需在本轮处理的问题。
