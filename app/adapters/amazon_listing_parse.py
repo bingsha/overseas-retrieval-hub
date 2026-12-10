@@ -19,6 +19,7 @@ from app.models.ecommerce import VariantMatrix, VariantOption
 
 _ASIN_PATTERN = re.compile(r"^[A-Z0-9]{10}$")
 _JSON_DECODER = json.JSONDecoder()
+_SCRIPT_RE = re.compile(r"<script[^>]*>(.*?)</script>", re.DOTALL | re.IGNORECASE)
 
 
 def parse_listing_page(
@@ -27,11 +28,9 @@ def parse_listing_page(
     source_url: str,
     fetched_at: datetime,
 ) -> VariantMatrix:
-    dimensions = _normalise_dimensions(_embedded_value(html, "dimensions", expected_type=list))
-    variants = _build_variants(
-        _embedded_value(html, "dimensionValuesDisplayData", expected_type=dict),
-        dimensions,
-    )
+    dimensions_raw, values_raw = _matrix_values(html)
+    dimensions = _normalise_dimensions(dimensions_raw)
+    variants = _build_variants(values_raw, dimensions)
     return VariantMatrix(
         dimensions=dimensions,
         variants=variants,
@@ -39,6 +38,20 @@ def parse_listing_page(
         source_url=source_url,
         fetched_at=fetched_at,
     )
+
+
+def _matrix_values(html: str) -> tuple[object | None, object | None]:
+    """Extract dimensions and mapping from the same script block.
+
+    两者分处不同 script 时无法证明标签与取值来自同一矩阵，
+    宁可 ``parse_failed`` 也不产出错误维度名。
+    """
+    for script in _SCRIPT_RE.findall(html):
+        dimensions = _embedded_value(script, "dimensions", expected_type=list)
+        values = _embedded_value(script, "dimensionValuesDisplayData", expected_type=dict)
+        if dimensions is not None and values is not None:
+            return dimensions, values
+    return None, None
 
 
 def _embedded_value(html: str, key: str, *, expected_type: type) -> object | None:

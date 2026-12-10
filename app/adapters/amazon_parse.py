@@ -237,7 +237,7 @@ def _currency_signals(jsonld: list[dict[str, Any]], soup: BeautifulSoup) -> list
         for offer in _offer_dicts(product):
             value = _dom_text(offer.get("priceCurrency"))
             if value:
-                signals.append(_Signal(value, "jsonld"))
+                signals.append(_Signal(value.upper(), "jsonld"))
     for text in _offscreen_prices(soup, exclude_strikethrough=True):
         currency = currency_from_text(text)
         if currency is not None:

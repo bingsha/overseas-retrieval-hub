@@ -15,7 +15,7 @@ from app.adapters.amazon_page import AmazonPageAdapter, RobotsCache
 from app.errors import ApiError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 PRODUCT_HTML = (
@@ -237,6 +237,25 @@ async def test_fetch_price_without_currency_raises_parse_failed() -> None:
     assert exc_info.value.code == "parse_failed"
 
 
+async def test_fetch_conflicting_currency_signals_raises_parse_failed() -> None:
+    html = (
+        '<input type="hidden" id="ASIN" value="B0EXAMPLE1">'
+        '<script type="application/ld+json">'
+        '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
+        '"offers":{"@type":"Offer","priceCurrency":"USD"}}'
+        "</script>"
+        '<span id="productTitle">Example Widget</span>'
+        '<span class="a-price"><span class="a-offscreen">¥66.59</span></span>'
+    )
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=html))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.code == "parse_failed"
+
+
 async def test_fetch_rejects_response_over_byte_limit() -> None:
     oversized = PRODUCT_HTML + ("x" * 5000)
     adapter, _ = _adapter(
@@ -422,3 +441,37 @@ async def test_fetch_stops_retrying_when_time_budget_exhausted(
     assert exc_info.value.code == "upstream_unavailable"
     # 第一次超时后预算已耗尽，不再发起第二次请求。
     assert attempts == 1
+
+
+class _ClockAdvancingStream(httpx.AsyncByteStream):
+    """按块推进假时钟，用于验证慢速滴流不会突破总预算。"""
+
+    def __init__(self, clock: dict[str, float], *, chunks: int = 3, step: float = 10.0) -> None:
+        self._clock = clock
+        self._chunks = chunks
+        self._step = step
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for _ in range(self._chunks):
+            self._clock["now"] += self._step
+            yield b"x"
+
+
+async def test_fetch_slow_body_cannot_exceed_total_time_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = {"now": 0.0}
+    monkeypatch.setattr("app.adapters.amazon_page.time.monotonic", lambda: clock["now"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_ALLOWED)
+        return httpx.Response(200, stream=_ClockAdvancingStream(clock))
+
+    adapter, _ = _adapter(handler, timeout_seconds=20.0)
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 504
+    assert exc_info.value.code == "upstream_unavailable"

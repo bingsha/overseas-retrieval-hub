@@ -120,6 +120,30 @@ def test_egress_missing_ip_maps_parse_failed(
     assert response.json()["error"]["code"] == "parse_failed"
 
 
+def test_egress_source_url_strips_credentials_and_query(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configured = Settings(
+        _env_file=None,
+        api_token="test-token",
+        log_level="ERROR",
+        sqlite_path=settings.sqlite_path,
+        egress_url="https://user:secret@ipinfo.io/json?token=abc",
+    )
+
+    with make_client(
+        configured,
+        monkeypatch,
+        lambda _request: httpx.Response(200, json=IPINFO_BODY),
+    ) as test_client:
+        response = test_client.get("/v1/egress", headers=AUTH)
+
+    assert response.status_code == 200
+    assert response.json()["source_url"] == "https://ipinfo.io/json"
+    assert "secret" not in response.text
+    assert "token=abc" not in response.text
+
+
 def test_egress_requires_token(client: TestClient) -> None:
     response = client.get("/v1/egress")
 

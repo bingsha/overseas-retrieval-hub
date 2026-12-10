@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -94,15 +95,21 @@ class AmazonPageAdapter:
             captured_at=now,
             fetched_at=now,
         )
-        if snapshot.page_price is not None and snapshot.currency != "USD":
+        if snapshot.page_price is not None and (
+            snapshot.currency != "USD" or snapshot.field_status.get("currency") == "partial"
+        ):
             logger.warning(
-                "amazon page price is not in USD; rejecting snapshot",
-                extra={"asin": asin, "currency": snapshot.currency},
+                "amazon page price currency is missing, non-USD, or conflicting",
+                extra={
+                    "asin": asin,
+                    "currency": snapshot.currency,
+                    "currency_status": snapshot.field_status.get("currency"),
+                },
             )
             raise ApiError(
                 502,
                 ErrorCode.PARSE_FAILED,
-                "amazon page price is not in USD",
+                "amazon page price currency is missing, non-USD, or conflicting",
             )
         return snapshot
 
@@ -167,7 +174,7 @@ class AmazonPageAdapter:
                                 upstream_status=429,
                             )
                     elif status == 200:
-                        return await self._read_limited(response)
+                        return await self._read_limited(response, deadline=deadline)
                     else:
                         self._raise_for_status(status)
             except httpx.TimeoutException as exc:
@@ -187,11 +194,33 @@ class AmazonPageAdapter:
             await _backoff(attempt)
         raise RuntimeError("retry loop exhausted without returning a response")
 
-    async def _read_limited(self, response: httpx.Response) -> str:
-        """Read the body with a hard byte cap; exceeding it is an error, not truncation."""
+    async def _read_limited(self, response: httpx.Response, *, deadline: float) -> str:
+        """Read the body under a hard byte cap and the total time budget.
+
+        超过字节上限即失败，不截断；慢速滴流响应也必须在预算耗尽时停止，
+        否则单次请求会远超 ``HTTP_TIMEOUT_SECONDS``。
+        """
         chunks: list[bytes] = []
         total = 0
-        async for chunk in response.aiter_bytes():
+        iterator = response.aiter_bytes()
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ApiError(
+                    504,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "Amazon product page time budget exhausted while reading",
+                )
+            try:
+                chunk = await asyncio.wait_for(iterator.__anext__(), timeout=remaining)
+            except StopAsyncIteration:
+                break
+            except TimeoutError as exc:
+                raise ApiError(
+                    504,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "Amazon product page time budget exhausted while reading",
+                ) from exc
             total += len(chunk)
             if total > self._max_bytes:
                 raise ApiError(

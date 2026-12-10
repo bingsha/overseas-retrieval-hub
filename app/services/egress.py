@@ -6,6 +6,7 @@ import logging
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -58,6 +59,7 @@ class EgressService:
     ) -> None:
         self._client = client
         self._url = url
+        self._source_url = _public_source_url(url)
         self._cache = cache
 
     async def check(self) -> EgressResponse:
@@ -92,7 +94,7 @@ class EgressService:
             ip=payload["ip"],
             country=_optional_text(payload.get("country")),
             region=_optional_text(payload.get("region")),
-            source_url=self._url,
+            source_url=self._source_url,
             fetched_at=datetime.now(UTC),
         )
         logger.info("egress probe completed", extra={"country": result.country})
@@ -122,3 +124,10 @@ def _optional_text(value: object) -> str | None:
     if isinstance(value, str) and value.strip():
         return value.strip()
     return None
+
+
+def _public_source_url(url: str) -> str:
+    """Strip userinfo and query/fragment so deployment credentials never leak."""
+    parts = urlsplit(url)
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))

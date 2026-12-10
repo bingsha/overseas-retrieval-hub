@@ -158,7 +158,7 @@ OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached`
 - 每次 DNS 解析及每次重定向后重新检查全部目标 IP；连接直接使用已校验 IP，TLS 保留原主机名做 SNI，Host 头保留原域名，避免 DNS rebinding；
 - 限制响应大小（`FETCH_MAX_BYTES`）、正文长度（`FETCH_MAX_TEXT_CHARS`）、下载时长与重定向次数（3 跳）；
 - 不在错误信息或日志中泄露 API Key、请求签名和响应头中的敏感信息；
-- `/v1/egress` 只访问部署期配置的固定上游，不接受调用方 URL，因此不引入新的 SSRF 面；日志只记出口国家，不记完整 IP；
+- `/v1/egress` 只访问部署期配置的固定上游，不接受调用方 URL，因此不引入新的 SSRF 面；日志只记出口国家，不记完整 IP；响应中的 `source_url` 去掉 userinfo 与查询串，避免回显部署期凭据；
 - SearXNG 与管理接口不直接暴露公网；
 - 遵守 robots、站点条款、版权、数据展示和缓存要求，不绕过验证码、反爬或付费墙。
 

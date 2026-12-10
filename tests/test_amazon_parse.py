@@ -215,6 +215,31 @@ def test_cny_currency_code_detected_from_jsonld() -> None:
     assert snapshot.availability == "unknown"
 
 
+def test_currency_code_is_normalised_to_uppercase() -> None:
+    jsonld = (
+        '<script type="application/ld+json">'
+        '{"@context":"https://schema.org","@type":"Product","name":"Example Widget",'
+        '"offers":{"@type":"Offer","price":"29.99","priceCurrency":"usd"}}'
+        "</script>"
+    )
+    snapshot = _parse(jsonld)
+
+    assert snapshot.currency == "USD"
+    assert snapshot.availability == "in_stock"
+
+
+def test_conflicting_currency_signals_marked_partial() -> None:
+    html = (
+        f"{JSONLD_PRICE}"
+        '<span id="productTitle">Example Widget</span>'
+        '<span class="a-price"><span class="a-offscreen">¥66.59</span></span>'
+    )
+    snapshot = _parse(html)
+
+    assert snapshot.currency == "USD"
+    assert snapshot.field_status["currency"] == "partial"
+
+
 def test_cny_symbol_detected_from_dom_price() -> None:
     html = (
         '<html><body><span id="productTitle">Example Widget</span>'

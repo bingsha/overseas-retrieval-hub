@@ -166,6 +166,26 @@ async def test_listing_refresh_bypasses_daily_cache(cache: CacheStore) -> None:
     assert script.product_requests == 2
 
 
+async def test_listing_requires_dimensions_and_mapping_in_same_script(
+    cache: CacheStore,
+) -> None:
+    page = (
+        '<input type="hidden" id="ASIN" value="B0PARENT01">'
+        '<span id="productTitle">Example Parent Listing</span>'
+        '<script type="application/json">{"dimensions": ["Color", "Size"]}</script>'
+        '<script type="application/json">'
+        '{"dimensionValuesDisplayData": {"B0CHILD001": ["1-black", "S"]}}'
+        "</script>"
+    )
+    script = UpstreamScript([httpx.Response(200, text=page)])
+    service = build_service(script, cache=cache)
+
+    with pytest.raises(ApiError) as exc_info:
+        await service.listing(marketplace="amazon_us", asin=PARENT_ASIN)
+
+    assert exc_info.value.code == "parse_failed"
+
+
 async def test_listing_ignores_unrelated_dimensions_field(cache: CacheStore) -> None:
     page = '<script>{"dimensions": "12 x 8 x 4 in"}</script>' + LISTING_HTML
     script = UpstreamScript([httpx.Response(200, text=page)])
