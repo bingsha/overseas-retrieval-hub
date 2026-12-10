@@ -59,7 +59,6 @@ class EgressService:
     ) -> None:
         self._client = client
         self._url = url
-        self._source_url = _public_source_url(url)
         self._cache = cache
 
     async def check(self) -> EgressResponse:
@@ -71,8 +70,8 @@ class EgressService:
             response = await self._client.get(self._url, headers={"Accept": "application/json"})
         except httpx.InvalidURL as exc:
             raise ApiError(
-                502,
-                ErrorCode.UPSTREAM_UNAVAILABLE,
+                503,
+                ErrorCode.SERVER_MISCONFIGURED,
                 "egress probe URL is invalid",
             ) from exc
         except httpx.DecodingError as exc:
@@ -112,7 +111,7 @@ class EgressService:
             ip=payload["ip"],
             country=_optional_text(payload.get("country")),
             region=_optional_text(payload.get("region")),
-            source_url=self._source_url,
+            source_url=_public_source_url(self._url),
             fetched_at=datetime.now(UTC),
         )
         logger.info("egress probe completed", extra={"country": result.country})

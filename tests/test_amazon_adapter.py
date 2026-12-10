@@ -291,6 +291,19 @@ async def test_fetch_decoding_error_maps_parse_failed() -> None:
     assert exc_info.value.code == "parse_failed"
 
 
+async def test_fetch_invalid_base_url_maps_server_misconfigured() -> None:
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, text=PRODUCT_HTML))
+    )
+    adapter = AmazonPageAdapter(client, base_url="http://[::1")
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "server_misconfigured"
+
+
 async def test_fetch_404_maps_not_found() -> None:
     adapter, _ = _adapter(lambda _request: httpx.Response(404, text="gone"))
 

@@ -128,19 +128,27 @@ class AmazonPageAdapter:
             )
 
         deadline = _monotonic() + self._timeout_seconds
-        robots = await self._load_robots(deadline=deadline)
-        if robots is not None and not robots.can_fetch(USER_AGENT, self.product_url(asin)):
-            logger.warning(
-                "robots.txt disallows product page; skipping fetch",
-                extra={"path": PRODUCT_PATH_TEMPLATE.format(asin=asin)},
-            )
+        try:
+            robots = await self._load_robots(deadline=deadline)
+            if robots is not None and not robots.can_fetch(USER_AGENT, self.product_url(asin)):
+                logger.warning(
+                    "robots.txt disallows product page; skipping fetch",
+                    extra={"path": PRODUCT_PATH_TEMPLATE.format(asin=asin)},
+                )
+                raise ApiError(
+                    503,
+                    ErrorCode.ROBOTS_BLOCKED,
+                    "robots.txt disallows fetching this path",
+                )
+
+            html = await self._get_product_html(asin, deadline=deadline)
+        except httpx.InvalidURL as exc:
+            logger.error("Amazon base URL is invalid")
             raise ApiError(
                 503,
-                ErrorCode.ROBOTS_BLOCKED,
-                "robots.txt disallows fetching this path",
-            )
-
-        html = await self._get_product_html(asin, deadline=deadline)
+                ErrorCode.SERVER_MISCONFIGURED,
+                "Amazon base URL is invalid",
+            ) from exc
         self._ensure_product_page(html)
         return html
 
