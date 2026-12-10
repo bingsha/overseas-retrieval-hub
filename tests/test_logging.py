@@ -56,3 +56,14 @@ def test_setup_logging_is_idempotent() -> None:
     handlers = [h for h in logging.getLogger().handlers if getattr(h, "retrieval_json", False)]
 
     assert len(handlers) == 1
+
+
+def test_setup_logging_silences_httpx_request_urls() -> None:
+    """httpx 的 INFO 日志会打印完整请求 URL，可能含查询串凭据。"""
+    httpx_logger = logging.getLogger("httpx")
+    original = httpx_logger.level
+    try:
+        setup_logging("INFO")
+        assert httpx_logger.level == logging.WARNING
+    finally:
+        httpx_logger.setLevel(original)

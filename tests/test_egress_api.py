@@ -92,6 +92,20 @@ def test_egress_timeout_maps_504(settings: Settings, monkeypatch: pytest.MonkeyP
     assert response.json()["error"]["code"] == "upstream_unavailable"
 
 
+def test_egress_upstream_error_status_maps_upstream_unavailable(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(500, text="down"),
+    ) as test_client:
+        response = test_client.get("/v1/egress", headers=AUTH)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "upstream_unavailable"
+
+
 def test_egress_invalid_json_maps_parse_failed(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

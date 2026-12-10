@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -417,7 +419,7 @@ async def test_fetch_stops_retrying_when_time_budget_exhausted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = {"now": 0.0}
-    monkeypatch.setattr("app.adapters.amazon_page.time.monotonic", lambda: clock["now"])
+    monkeypatch.setattr("app.adapters.amazon_page._monotonic", lambda: clock["now"])
 
     async def _slow_backoff(_attempt: int) -> None:
         clock["now"] += 30
@@ -461,7 +463,7 @@ async def test_fetch_slow_body_cannot_exceed_total_time_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = {"now": 0.0}
-    monkeypatch.setattr("app.adapters.amazon_page.time.monotonic", lambda: clock["now"])
+    monkeypatch.setattr("app.adapters.amazon_page._monotonic", lambda: clock["now"])
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/robots.txt":
@@ -472,6 +474,26 @@ async def test_fetch_slow_body_cannot_exceed_total_time_budget(
 
     with pytest.raises(ApiError) as exc_info:
         await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 504
+    assert exc_info.value.code == "upstream_unavailable"
+
+
+class _SlowResponse:
+    """最小响应替身：首个字节到达前阻塞，用于命中 wait_for 超时分支。"""
+
+    charset_encoding = "utf-8"
+
+    async def aiter_bytes(self) -> AsyncIterator[bytes]:
+        await asyncio.sleep(0.5)
+        yield b"x"
+
+
+async def test_read_limited_maps_wait_for_timeout_to_504() -> None:
+    adapter, _ = _adapter(lambda _request: httpx.Response(200, text=PRODUCT_HTML))
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter._read_limited(_SlowResponse(), deadline=time.monotonic() + 0.05)
 
     assert exc_info.value.status_code == 504
     assert exc_info.value.code == "upstream_unavailable"

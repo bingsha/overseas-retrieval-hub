@@ -103,6 +103,7 @@ def test_search_returns_snapshot(client: TestClient) -> None:
     assert snapshot["package_count"] == 1
     assert snapshot["promo_type"] == "none"
     assert snapshot["estimated_final_price"] is None
+    assert snapshot["availability"] == "in_stock"
     assert snapshot["captured_at"]
     assert snapshot["fetched_at"]
     assert snapshot["source"] == "amazon_page"

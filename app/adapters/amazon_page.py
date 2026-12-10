@@ -44,6 +44,8 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/124.0 Safari/537.36"
 )
+# 单独保存时钟引用，测试可只替换本模块预算时钟而不影响全局 time/asyncio。
+_monotonic = time.monotonic
 
 
 class RobotsCache:
@@ -125,7 +127,7 @@ class AmazonPageAdapter:
                 f"unsupported marketplace: {marketplace}; expected amazon_us",
             )
 
-        deadline = time.monotonic() + self._timeout_seconds
+        deadline = _monotonic() + self._timeout_seconds
         robots = await self._load_robots(deadline=deadline)
         if robots is not None and not robots.can_fetch(USER_AGENT, self.product_url(asin)):
             logger.warning(
@@ -153,7 +155,7 @@ class AmazonPageAdapter:
         url = self.product_url(asin)
         headers = {"User-Agent": USER_AGENT, "Accept-Language": "en-US"}
         for attempt in range(MAX_RETRIES + 1):
-            remaining = deadline - time.monotonic()
+            remaining = deadline - _monotonic()
             if remaining <= 0:
                 raise ApiError(
                     504,
@@ -204,7 +206,7 @@ class AmazonPageAdapter:
         total = 0
         iterator = response.aiter_bytes()
         while True:
-            remaining = deadline - time.monotonic()
+            remaining = deadline - _monotonic()
             if remaining <= 0:
                 raise ApiError(
                     504,
@@ -303,7 +305,7 @@ class AmazonPageAdapter:
         if cached is not None:
             return cached
 
-        remaining = deadline - time.monotonic()
+        remaining = deadline - _monotonic()
         if remaining <= 0:
             logger.warning("time budget exhausted before robots.txt; proceeding fail-open")
             return None

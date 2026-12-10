@@ -50,3 +50,6 @@ def setup_logging(level: str) -> None:
         handler.retrieval_json = True  # type: ignore[attr-defined]
         root.addHandler(handler)
     root.setLevel(level.upper())
+    # httpx 在 INFO 打印完整请求 URL（含查询串）；可能包含部署期凭据，
+    # 统一压到 WARNING，上游错误仍由适配器记录。
+    logging.getLogger("httpx").setLevel(logging.WARNING)
