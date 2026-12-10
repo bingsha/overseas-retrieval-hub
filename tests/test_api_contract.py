@@ -13,6 +13,7 @@ from app.api.deprecation import DEPRECATED_PATHS, RETIRED_PATHS, DeprecatedPath
 from app.api.routes.oss import GITHUB_KINDS
 from app.api.routes.oss import SUPPORTED_PROVIDERS as OSS_PROVIDERS
 from app.api.routes.scholar import SUPPORTED_PROVIDERS as SCHOLAR_PROVIDERS
+from app.api.routes.web import SUPPORTED_PROVIDERS as WEB_PROVIDERS
 from app.main import create_app
 
 if TYPE_CHECKING:
@@ -46,9 +47,11 @@ def test_meta_reports_contract(client: TestClient) -> None:
     endpoints = {endpoint["path"]: endpoint for endpoint in body["endpoints"]}
     assert set(endpoints) == {
         "/v1/ecommerce/search",
+        "/v1/fetch",
         "/v1/health",
         "/v1/oss/search",
         "/v1/scholar/search",
+        "/v1/web/search",
     }
 
     oss_params = {param["name"]: param for param in endpoints["/v1/oss/search"]["params"]}
@@ -80,6 +83,15 @@ def test_meta_reports_contract(client: TestClient) -> None:
     assert ecommerce_params["provider"]["enum"] == ["amazon_page"]
     assert ecommerce_params["marketplace"]["enum"] == ["amazon_us"]
     assert ecommerce_params["asin"]["required"] is True
+
+    web_params = {param["name"]: param for param in endpoints["/v1/web/search"]["params"]}
+    assert set(web_params) == {"provider", "query", "language", "limit"}
+    assert web_params["provider"]["enum"] == sorted(WEB_PROVIDERS)
+    assert web_params["query"]["required"] is True
+
+    fetch_params = {param["name"]: param for param in endpoints["/v1/fetch"]["params"]}
+    assert set(fetch_params) == {"url"}
+    assert fetch_params["url"]["required"] is True
 
 
 def test_deprecated_path_gets_dates_headers(

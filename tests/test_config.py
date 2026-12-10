@@ -84,3 +84,25 @@ def test_rate_limits_allow_zero_to_disable() -> None:
 def test_rate_limits_reject_negative(field: str) -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **{field: -1})
+
+
+def test_web_fetch_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("SEARXNG_BASE_URL", raising=False)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.fetch_max_bytes == 2_000_000
+    assert settings.fetch_max_text_chars == 20_000
+    assert settings.fetch_min_text_chars == 200
+    assert settings.deepseek_api_key.get_secret_value() == ""
+    assert settings.searxng_base_url is None
+
+
+def test_deepseek_key_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-test")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.deepseek_api_key.get_secret_value() == "ds-test"
+    assert "ds-test" not in repr(settings)

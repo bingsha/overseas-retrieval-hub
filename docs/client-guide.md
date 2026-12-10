@@ -2,7 +2,7 @@
 
 本文面向要调用本服务的开发者与 AI Agent，说明三种接入方式（直接 HTTP、Agent Skill、MCP）的取舍、配置步骤和调用示例。
 
-> 当前可用范围：`/v1/oss/search`（GitHub、OSV、deps.dev）、`/v1/scholar/search`（OpenAlex）与 `/v1/ecommerce/search`（Amazon US 公开页价格快照）。契约以 `GET /v1/meta` 为准；跨境电商需求采集见 [ecommerce-intake.md](ecommerce-intake.md)。
+> 当前可用范围：`/v1/oss/search`（GitHub、OSV、deps.dev）、`/v1/scholar/search`（OpenAlex）、`/v1/ecommerce/search`（Amazon US 公开页价格快照）、`/v1/web/search`（SearXNG / DeepSeek Search）与 `/v1/fetch`（受控抓取与正文提取）。契约以 `GET /v1/meta` 为准；跨境电商需求采集见 [ecommerce-intake.md](ecommerce-intake.md)。
 
 ## 1. 先看结论
 
@@ -115,6 +115,26 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 ```
 
 仅支持 `provider=amazon_page` 与 `marketplace=amazon_us`；`asin` 为 10 位字母数字。返回页面可见价、划线价、促销与估算到手价，缺失字段为 `null` 并在 `field_status` 标注；`refresh=true` 可绕过当日缓存，失败时回退旧快照并标 `stale`。上游反爬返回 503 `robots_blocked`（不要重试），限流/超时按 5xx 规则处理。字段与缓存语义见 [ecommerce-monitoring.md](ecommerce-monitoring.md) 第 3 节。
+
+### 3.9 通用网页发现
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/web/search?provider=searxng&query=retrieval%20augmented%20generation&language=en&limit=10"
+```
+
+`provider` 支持 `searxng`（需配置 `SEARXNG_BASE_URL`）与 `deepseek`（需配置 `DEEPSEEK_API_KEY`）；`query` 最长 128 字符，`limit` 取值 1–50。`language` 接受主语言码加可选地区码两段（如 `en`、`zh-CN`，大小写不敏感，服务端归一为小写），三段以上的 BCP-47 标签会被 400 拒绝。结果是发现层：保留 `title`、`url`、`snippet`、`summary`、`published_at`、`source_url`、`fetched_at` 与上游排序信号，不承诺价格、版本号等结构化真值。空结果返回 `results: []` 与 `reason`，不要当上游故障重试。
+
+上游差异：`searxng` 只取第一页结果（通常约 20 条），`limit` 大于首页条数时静默少返回；`deepseek` 用 `count` 精确控制条数。`language` 在 `deepseek` 下以 `lang:` 算子附加到查询，query 接近 128 字符上限时会省略该算子（不截断查询本身）。
+
+### 3.10 受控页面抓取
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/fetch?url=https%3A%2F%2Fexample.com%2F"
+```
+
+只接受 http/https 公网地址与 80/443 端口；拒绝 localhost、私网、链路本地、metadata 地址与带用户名/密码的 URL。抓取遵守 robots.txt（robots 不可达时 fail-open 并记日志），最多 3 跳重定向——允许 https 与 http 之间互跳，每一跳都重新做 SSRF 校验；响应按 `FETCH_MAX_BYTES` 截断并标 `truncated`，正文按 `FETCH_MAX_TEXT_CHARS` 截断。返回 `text`、`text_chars`、`content_hash`、`canonical_url`、`content_type`、`final_url` 与 `fetched_at`。404 返回 `not_found`，超时返回 `upstream_unavailable`，反爬/JS 校验页返回 `access_blocked`，无正文或导航壳返回 `parse_failed`；不要把这些当成"成功但空"。
 
 ## 4. 响应约定与错误处理
 
@@ -348,6 +368,8 @@ For each result, report at least: title/name, one-line summary, `source_url`, `f
 | `retrieval_osv` | `ecosystem`, `package`, `version?` | `/v1/oss/search?provider=osv` |
 | `retrieval_deps_dev` | `ecosystem`, `package`, `version` | `/v1/oss/search?provider=deps.dev` |
 | `retrieval_openalex` | `query`, `open_access_only?`, `limit?` | `/v1/scholar/search` |
+| `retrieval_web_search` | `query`, `provider?`, `language?`, `limit?` | `/v1/web/search` |
+| `retrieval_fetch` | `url` | `/v1/fetch` |
 
 实现要求：stdio transport；token 从服务端环境变量注入；工具返回原始 JSON 或精简摘要，但必须保留 `source_url`、`fetched_at`、`cached`/`stale`；错误映射到 MCP tool error，不要把 401/429 吞成空结果。
 

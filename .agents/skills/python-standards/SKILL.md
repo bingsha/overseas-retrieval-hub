@@ -34,7 +34,7 @@ metadata:
 - **超时必须显式**：`httpx.Timeout(connect=3, read=HTTP_TIMEOUT_SECONDS, write=..., pool=...)`，禁止依赖默认值。
 - 只对幂等请求重试（GET/HEAD），最多 2 次、带指数退避与抖动；POST 不自动重试。
 - 先 `raise_for_status()` 再解析；解析前校验 `content-type`。
-- 抓取未知大小的响应体时按上限截断，用 `client.stream()` 分块读，不要 `response.text` 整体载入（本仓当前尚未实现，阶段 2 随 `/v1/fetch` 落地）。
+- 抓取未知大小的响应体时按上限截断，用 `client.stream()` 分块读，不要 `response.text` 整体载入（实现见 `app/adapters/web_fetch.py`）。
 
 ## 4. SSRF 与 URL 校验（本仓高风险面）
 

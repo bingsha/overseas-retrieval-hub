@@ -24,6 +24,9 @@ CACHE_TTL_SECONDS: dict[str, int | None] = {
     "oss:osv": 3600,
     "oss:deps.dev": 3600,
     "scholar:openalex": 86400,
+    "web:searxng": 21600,
+    "web:deepseek": 21600,
+    "web:fetch": 86400,
 }
 DEFAULT_CACHE_TTL_SECONDS = 600
 # 当日缓存 namespace：TTL 到下一个 UTC 零点。

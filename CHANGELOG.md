@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `GET /v1/web/search`：通用网页发现，支持 `provider=searxng`（`SEARXNG_BASE_URL`）
+  与 `provider=deepseek`（`DEEPSEEK_API_KEY`）；结果保留标题、URL、摘要、发布时间
+  与上游排序信号，6 小时缓存，空结果带 `reason`。
+- `GET /v1/fetch`：受控抓取单页并提取正文。实现 SSRF 防护（公网校验、端口白名单、
+  逐跳重定向复检、DNS 固定）、robots、字节/正文/重定向上限与正文质量判定；
+  404、超时、反爬页、无正文分别返回 `not_found`、`upstream_unavailable`、
+  `access_blocked`、`parse_failed`，24 小时缓存。
+
 ### Changed
 
 - 飞书电商提醒卡片改为分栏布局：每日汇总按商品左右分栏、异常独立分区，
