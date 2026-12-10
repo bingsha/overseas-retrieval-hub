@@ -166,6 +166,19 @@ async def test_listing_refresh_bypasses_daily_cache(cache: CacheStore) -> None:
     assert script.product_requests == 2
 
 
+async def test_listing_cached_response_reports_current_refresh_flag(cache: CacheStore) -> None:
+    script = UpstreamScript([httpx.Response(200, text=LISTING_HTML)])
+    service = build_service(script, cache=cache)
+
+    first = await service.listing(marketplace="amazon_us", asin=PARENT_ASIN, refresh=True)
+    second = await service.listing(marketplace="amazon_us", asin=PARENT_ASIN)
+
+    assert first.query.refresh is True
+    assert second.query.refresh is False
+    assert second.results[0].cached is True
+    assert script.product_requests == 1
+
+
 async def test_listing_requires_dimensions_and_mapping_in_same_script(
     cache: CacheStore,
 ) -> None:

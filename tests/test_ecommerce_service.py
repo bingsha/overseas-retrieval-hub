@@ -248,3 +248,17 @@ async def test_unknown_availability_snapshot_is_cached(cache: CacheStore) -> Non
     assert first.results[0].page_price is None
     assert second.results[0].cached is True
     assert script.product_requests == 1
+
+
+async def test_cached_response_reports_current_refresh_flag(cache: CacheStore) -> None:
+    """refresh=true 写入缓存后，普通查询的回显 query 不能仍是 true。"""
+    script = UpstreamScript([httpx.Response(200, text=PRODUCT_HTML)])
+    service = build_service(script, cache=cache)
+
+    first = await service.search(marketplace="amazon_us", asin=ASIN, refresh=True, today=TODAY)
+    second = await service.search(marketplace="amazon_us", asin=ASIN, today=TODAY)
+
+    assert first.query.refresh is True
+    assert second.query.refresh is False
+    assert second.results[0].cached is True
+    assert script.product_requests == 1

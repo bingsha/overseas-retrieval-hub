@@ -11,12 +11,28 @@ from typing import Any, ClassVar
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 ACCESS_FIELDS = ("method", "path", "status_code", "duration_ms")
+# 显式白名单：只输出已知安全、非敏感的 extra 字段；不输出 ip、token 等。
+DIAGNOSTIC_FIELDS = (
+    "country",
+    "asin",
+    "source",
+    "host",
+    "page_asins",
+    "currency",
+    "currency_status",
+    "error",
+    "captured",
+    "failed",
+    "changes",
+    "purged",
+    "alert_failures",
+)
 
 
 class JsonFormatter(logging.Formatter):
     """Render each log record as one JSON object on a single line."""
 
-    _extra_fields: ClassVar[tuple[str, ...]] = ACCESS_FIELDS
+    _extra_fields: ClassVar[tuple[str, ...]] = (*ACCESS_FIELDS, *DIAGNOSTIC_FIELDS)
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {

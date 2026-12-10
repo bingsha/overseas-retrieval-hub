@@ -58,8 +58,10 @@ class EcommerceListingService:
         refresh: bool = False,
     ) -> EcommerceListingResponse:
         if refresh:
-            return await self._fetch_and_cache(marketplace, asin, refresh=refresh)
-        return await serve_cached(
+            response = await self._fetch_and_cache(marketplace, asin, refresh=refresh)
+            response.query.refresh = refresh
+            return response
+        response = await serve_cached(
             self._cache,
             namespace=NAMESPACE,
             cache_key=self._cache_key(marketplace, asin),
@@ -69,6 +71,9 @@ class EcommerceListingService:
             source_id=f"asin:{asin}",
             source_url=self._adapter.product_url(asin),
         )
+        # 缓存 payload 可能由 refresh=true 写入；回显必须反映本次请求。
+        response.query.refresh = refresh
+        return response
 
     def _cache_key(self, marketplace: str, asin: str) -> str:
         return make_cache_key(NAMESPACE, marketplace=marketplace, asin=asin)

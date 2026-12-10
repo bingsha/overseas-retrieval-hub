@@ -106,6 +106,46 @@ def test_egress_upstream_error_status_maps_upstream_unavailable(
     assert response.json()["error"]["code"] == "upstream_unavailable"
 
 
+def test_egress_invalid_upstream_url_maps_upstream_unavailable(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configured = Settings(
+        _env_file=None,
+        api_token="test-token",
+        log_level="ERROR",
+        sqlite_path=settings.sqlite_path,
+        egress_url="ftp://example.com/json",
+    )
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        raise httpx.UnsupportedProtocol("ftp://example.com/json")
+
+    with make_client(configured, monkeypatch, handler) as test_client:
+        response = test_client.get("/v1/egress", headers=AUTH)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "upstream_unavailable"
+    assert "ftp://" not in response.text
+
+
+def test_egress_bad_encoding_maps_parse_failed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with make_client(
+        settings,
+        monkeypatch,
+        lambda _request: httpx.Response(
+            200,
+            content=b"not-gzip",
+            headers={"content-encoding": "gzip"},
+        ),
+    ) as test_client:
+        response = test_client.get("/v1/egress", headers=AUTH)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "parse_failed"
+
+
 def test_egress_invalid_json_maps_parse_failed(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

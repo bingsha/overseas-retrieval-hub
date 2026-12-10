@@ -69,6 +69,18 @@ class EgressService:
 
         try:
             response = await self._client.get(self._url, headers={"Accept": "application/json"})
+        except httpx.InvalidURL as exc:
+            raise ApiError(
+                502,
+                ErrorCode.UPSTREAM_UNAVAILABLE,
+                "egress probe URL is invalid",
+            ) from exc
+        except httpx.DecodingError as exc:
+            raise ApiError(
+                502,
+                ErrorCode.PARSE_FAILED,
+                "egress probe could not be decoded",
+            ) from exc
         except httpx.TimeoutException as exc:
             raise ApiError(
                 504,
@@ -76,6 +88,12 @@ class EgressService:
                 "egress probe timed out",
             ) from exc
         except httpx.TransportError as exc:
+            raise ApiError(
+                502,
+                ErrorCode.UPSTREAM_UNAVAILABLE,
+                "egress probe request failed",
+            ) from exc
+        except httpx.HTTPError as exc:
             raise ApiError(
                 502,
                 ErrorCode.UPSTREAM_UNAVAILABLE,
@@ -105,6 +123,12 @@ class EgressService:
 def _parse_payload(response: httpx.Response) -> dict[str, object]:
     try:
         payload = response.json()
+    except httpx.DecodingError as exc:
+        raise ApiError(
+            502,
+            ErrorCode.PARSE_FAILED,
+            "egress probe could not be decoded",
+        ) from exc
     except ValueError as exc:
         raise ApiError(
             502,

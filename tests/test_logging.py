@@ -67,3 +67,16 @@ def test_setup_logging_silences_httpx_request_urls() -> None:
         assert httpx_logger.level == logging.WARNING
     finally:
         httpx_logger.setLevel(original)
+
+
+def test_formatter_includes_diagnostic_fields_but_not_ip() -> None:
+    record = _record("egress probe completed")
+    record.country = "US"
+    record.asin = "B0EXAMPLE1"
+    record.ip = "203.0.113.10"
+
+    payload = json.loads(JsonFormatter().format(record))
+
+    assert payload["country"] == "US"
+    assert payload["asin"] == "B0EXAMPLE1"
+    assert "ip" not in payload

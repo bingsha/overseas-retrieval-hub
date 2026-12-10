@@ -179,6 +179,12 @@ class AmazonPageAdapter:
                         return await self._read_limited(response, deadline=deadline)
                     else:
                         self._raise_for_status(status)
+            except httpx.DecodingError as exc:
+                raise ApiError(
+                    502,
+                    ErrorCode.PARSE_FAILED,
+                    "amazon product page could not be decoded",
+                ) from exc
             except httpx.TimeoutException as exc:
                 if attempt >= MAX_RETRIES:
                     raise ApiError(
@@ -193,6 +199,12 @@ class AmazonPageAdapter:
                         ErrorCode.UPSTREAM_UNAVAILABLE,
                         "Amazon product page request failed",
                     ) from exc
+            except httpx.HTTPError as exc:
+                raise ApiError(
+                    502,
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    "Amazon product page request failed",
+                ) from exc
             await _backoff(attempt)
         raise RuntimeError("retry loop exhausted without returning a response")
 

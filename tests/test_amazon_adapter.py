@@ -272,6 +272,25 @@ async def test_fetch_rejects_response_over_byte_limit() -> None:
     assert exc_info.value.code == "parse_failed"
 
 
+async def test_fetch_decoding_error_maps_parse_failed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=ROBOTS_ALLOWED)
+        return httpx.Response(
+            200,
+            content=b"not-gzip",
+            headers={"content-encoding": "gzip"},
+        )
+
+    adapter, _ = _adapter(handler)
+
+    with pytest.raises(ApiError) as exc_info:
+        await adapter.fetch(marketplace="amazon_us", asin="B0EXAMPLE1")
+
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.code == "parse_failed"
+
+
 async def test_fetch_404_maps_not_found() -> None:
     adapter, _ = _adapter(lambda _request: httpx.Response(404, text="gone"))
 
