@@ -26,7 +26,11 @@ Use the deployed HTTP API as the source of truth. Never invent results when the 
 curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" "$RETRIEVAL_BASE_URL/v1/meta"
 ```
 
-If the returned `api_version` is greater than this skill's `metadata.api_version`, tell the user to reinstall the skill from a newer `vX.Y.Z` tag before continuing.
+Compare the meta response with this skill's frontmatter versions:
+
+- `api_version` greater than `metadata.api_version`: the gateway shipped deprecation or breaking changes. Tell the user to reinstall the skill from a newer `vX.Y.Z` tag before continuing.
+- `service_version` greater than `metadata.version`: the gateway shipped new capabilities that this skill does not document. Suggest reinstalling the skill from the matching `vX.Y.Z` tag; meanwhile keep using the endpoints this skill already documents (verify each request against `/v1/meta`).
+- `service_version` lower than `metadata.version`: the server is older than the skill. Some documented endpoints may not exist yet; treat `/v1/meta` as the contract, do not call undocumented endpoints, and tell the user to upgrade the server.
 
 ## Rules
 

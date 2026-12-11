@@ -9,6 +9,9 @@
 
 - `GET /v1/ecommerce/listing`：父 ASIN 的变体矩阵（维度顺序、子 ASIN 与维度取值），
   不返回价格；无矩阵数据或结构不符返回 `parse_failed`，当日缓存与 `refresh` 语义同 search。
+- `retrieval-hub` skill：契约检查改为三向版本对比——`api_version` 高于 skill 时要求重装
+  （破坏性变更），`service_version` 高于 skill 时建议重装（S1 能力发布，如网页发现与
+  受控抓取），低于 skill 时提示服务器落后；修复“S1 发布永不触发 skill 更新提示”的缺口。
 - `GET /v1/egress`：需鉴权的出口自检，返回出口 IP、国家/地区与采集时间；
   固定上游（可用 `EGRESS_URL` 覆盖）、进程内 60 秒缓存，不写 SQLite，日志只记国家。
 - 电商快照新增顶层 `availability`（`in_stock | ship_blocked | unknown`，默认 `unknown`），
