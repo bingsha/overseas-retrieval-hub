@@ -24,6 +24,10 @@ class WebSearchQuery(BaseModel):
     query: str
     language: str | None = None
     limit: int = 10
+    # 语言限定是否生效：未传 language 为 None；deepseek 因 128 字符上限
+    # 省略 lang: 算子时为 False；正常附加（或 searxng 直接透传）为 True。
+    language_applied: bool | None = None
+    question: str | None = None
 
 
 class WebResultMetadata(BaseModel):

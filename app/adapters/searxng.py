@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -21,6 +23,18 @@ from app.http_client import get_with_retry
 from app.models.web import WebResultMetadata, WebSearchResult
 
 SOURCE = "searxng"
+MAX_UNRESPONSIVE_ENTRIES = 10
+MAX_UNRESPONSIVE_MESSAGE_CHARS = 200
+
+logger = logging.getLogger("app.adapters.searxng")
+
+
+@dataclass(frozen=True)
+class SearxngSearchPage:
+    """上游响应的完整信号：结果与引擎不可用说明分开交付。"""
+
+    results: list[WebSearchResult]
+    unresponsive_engines: list[str]
 
 
 class SearxngAdapter:
@@ -75,10 +89,11 @@ class SearxngAdapter:
         self._raise_for_status(response)
         payload = self._decode_json(response)
         raw_results = require_list(payload, source=SOURCE)
+        unresponsive = _parse_unresponsive_engines(payload)
 
         fetched_at = datetime.now(UTC)
         results = [self._to_result(raw, fetched_at=fetched_at) for raw in raw_results]
-        return results[:limit]
+        return SearxngSearchPage(results=results[:limit], unresponsive_engines=unresponsive)
 
     @staticmethod
     def _raise_for_status(response: httpx.Response) -> None:
@@ -165,3 +180,31 @@ class SearxngAdapter:
                 site_name=None,
             ),
         )
+
+
+def _parse_unresponsive_engines(payload: dict[str, Any]) -> list[str]:
+    """解析引擎不可用说明；契约变化（非数组）直接报错，不猜默认值。"""
+    raw = payload.get("unresponsive_engines")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ApiError(
+            502,
+            ErrorCode.PARSE_FAILED,
+            "SearXNG returned an unexpected unresponsive_engines field",
+        )
+    entries: list[str] = []
+    for item in raw:
+        if len(entries) >= MAX_UNRESPONSIVE_ENTRIES:
+            break
+        if isinstance(item, str):
+            engine, message = item, ""
+        elif isinstance(item, (list, tuple)) and item and isinstance(item[0], str):
+            engine = item[0]
+            message = item[1] if len(item) > 1 and isinstance(item[1], str) else ""
+        else:
+            logger.warning("skipping malformed unresponsive_engines entry")
+            continue
+        text = f"{engine}: {message}" if message else engine
+        entries.append(text[:MAX_UNRESPONSIVE_MESSAGE_CHARS])
+    return entries

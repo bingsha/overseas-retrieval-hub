@@ -123,9 +123,11 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
   "$RETRIEVAL_BASE_URL/v1/web/search?provider=searxng&query=retrieval%20augmented%20generation&language=en&limit=10"
 ```
 
-`provider` 支持 `searxng`（需配置 `SEARXNG_BASE_URL`）与 `deepseek`（需配置 `DEEPSEEK_API_KEY`）；`query` 最长 128 字符，`limit` 取值 1–50。`language` 接受主语言码加可选地区码两段（如 `en`、`zh-CN`，大小写不敏感，服务端归一为小写），三段以上的 BCP-47 标签会被 400 拒绝。结果是发现层：保留 `title`、`url`、`snippet`、`summary`、`published_at`、`source_url`、`fetched_at` 与上游排序信号，不承诺价格、版本号等结构化真值。空结果返回 `results: []` 与 `reason`，不要当上游故障重试。
+`provider` 支持 `searxng`（需配置 `SEARXNG_BASE_URL`）与 `deepseek`（需配置 `DEEPSEEK_API_KEY`）；`query` 最长 128 字符，`limit` 取值 1–50。`language` 接受主语言码加可选地区码两段（如 `en`、`zh-CN`，大小写不敏感，服务端归一为小写），三段以上的 BCP-47 标签会被 400 拒绝。可选 `question`（1–128 字符）表示触发本次搜索的原始问题，仅 `provider=deepseek` 支持（透传上游 `ori_question`）；`provider=searxng` 时传 `question` 返回 400。结果是发现层：保留 `title`、`url`、`snippet`、`summary`、`published_at`、`source_url`、`fetched_at` 与上游排序信号，不承诺价格、版本号等结构化真值。空结果返回 `results: []` 与 `reason`，不要当上游故障重试；空结果与降级结果不写缓存。
 
-上游差异：`searxng` 只取第一页结果（通常约 20 条），`limit` 大于首页条数时静默少返回；`deepseek` 用 `count` 精确控制条数。`language` 在 `deepseek` 下以 `lang:` 算子附加到查询，query 接近 128 字符上限时会省略该算子（不截断查询本身）。
+响应 `query.language_applied` 标明语言限定是否生效：未传 `language` 为 `null`，`deepseek` 因 128 字符上限省略 `lang:` 算子时为 `false`，正常附加为 `true`。降级语义：SearXNG 的 `unresponsive_engines` 非空且无结果时返回 503 `upstream_unavailable`（引擎故障，不是无匹配）；仍有结果时返回 200 并标 `degraded=true`，`sources[].error` 列出不可用引擎。`metadata.score`（searxng）是各引擎位置分的合并值，与 `deepseek` 的 `rerank_score`（0–3）语义不同，不可跨 provider 比较。
+
+上游差异：`searxng` 只取第一页结果（通常约 20 条），`limit` 大于首页条数时静默少返回；`deepseek` 用 `count` 精确控制条数。`language` 在 `deepseek` 下以 `lang:` 算子附加到查询，query 接近 128 字符上限时会省略该算子（不截断查询本身，此时 `language_applied=false`）。
 
 ### 3.10 受控页面抓取
 

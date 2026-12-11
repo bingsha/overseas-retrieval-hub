@@ -47,6 +47,14 @@ async def search_web(
         str | None,
         Query(min_length=2, max_length=10, description="Preferred language, e.g. en or zh-CN"),
     ] = None,
+    question: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=128,
+            description="Original user question (deepseek only, forwarded as ori_question)",
+        ),
+    ] = None,
     limit: Annotated[
         int,
         Query(ge=1, le=50, description="Maximum number of results to return"),
@@ -59,12 +67,21 @@ async def search_web(
             ErrorCode.INVALID_REQUEST,
             f"unsupported provider: {provider}; expected one of {supported}",
         )
+    if question is not None and not question.strip():
+        raise ApiError(400, ErrorCode.INVALID_REQUEST, "invalid request parameter: question")
+    if provider == "searxng" and question is not None:
+        raise ApiError(
+            400,
+            ErrorCode.INVALID_REQUEST,
+            "question is only supported with provider=deepseek",
+        )
     query = require_query_param("query", query)
     return await service.search(
         as_web_provider(provider),
         query,
         language=_normalise_language(language),
         limit=limit,
+        question=question,
     )
 
 

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import httpx
@@ -26,6 +27,14 @@ SOURCE = "deepseek"
 MAX_QUERY_CHARS = 128
 
 
+@dataclass(frozen=True)
+class DeepseekSearchPage:
+    """上游响应的完整信号：结果与语言算子生效状态分开交付。"""
+
+    results: list[WebSearchResult]
+    language_applied: bool | None
+
+
 class DeepseekSearchAdapter:
     def __init__(
         self,
@@ -44,7 +53,8 @@ class DeepseekSearchAdapter:
         *,
         language: str | None,
         limit: int,
-    ) -> list[WebSearchResult]:
+        question: str | None = None,
+    ) -> DeepseekSearchPage:
         if not self._api_key:
             raise ApiError(
                 503,
@@ -52,11 +62,14 @@ class DeepseekSearchAdapter:
                 "DEEPSEEK_API_KEY is not configured on the server",
             )
 
-        payload = {
-            "query": _with_language(query, language),
+        final_query, language_applied = _with_language(query, language)
+        payload: dict[str, object] = {
+            "query": final_query,
             "count": limit,
             "need_content": False,
         }
+        if question:
+            payload["ori_question"] = question
         url = f"{self._base_url}/v1/tools/search"
         response = await self._post(url, payload)
 
@@ -66,7 +79,7 @@ class DeepseekSearchAdapter:
 
         fetched_at = datetime.now(UTC)
         results = [self._to_result(raw, fetched_at=fetched_at) for raw in raw_results]
-        return results[:limit]
+        return DeepseekSearchPage(results=results[:limit], language_applied=language_applied)
 
     async def _post(self, url: str, payload: dict[str, object]) -> httpx.Response:
         headers = {
@@ -212,10 +225,16 @@ class DeepseekSearchAdapter:
         )
 
 
-def _with_language(query: str, language: str | None) -> str:
-    """DeepSeek 用 ``lang:`` 算子表达语言；只取主语言码，超长时不加也不截断。"""
+def _with_language(query: str, language: str | None) -> tuple[str, bool | None]:
+    """DeepSeek 用 ``lang:`` 算子表达语言；只取主语言码，超长时不加也不截断。
+
+    返回 ``(最终查询, 是否生效)``：未传 language 为 ``None``，正常附加为 ``True``，
+    因 128 字符上限被省略为 ``False``，供调用方回显 ``language_applied``。
+    """
     if not language:
-        return query
+        return query, None
     primary = language.split("-", 1)[0]
     suffix = f" lang:{primary}"
-    return f"{query}{suffix}" if len(query) + len(suffix) <= MAX_QUERY_CHARS else query
+    if len(query) + len(suffix) <= MAX_QUERY_CHARS:
+        return f"{query}{suffix}", True
+    return query, False
