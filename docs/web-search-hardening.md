@@ -2,9 +2,9 @@
 
 本文件是 `/v1/web/search` 在 #9 落地后的加固设计，输入是外部评审意见（本地文件 `.local/overseas-retrieval-hub-web-search-review.md`，不随仓库分发）。它只描述将要实现的目标，不代表当前已可用；实现状态以 [README.md](../README.md) 与 [roadmap.md](roadmap.md) 为准。
 
-> 2026-12-11 更新：第 3 节（A2、B1、B2 部分、B4、C2、C3）已实现并通过验收；第 5 节待确认项仍开放。
+> 2026-12-11 更新：第 3 节（A2、B1、B2 部分、B4、C2、C3 与 3.7 的 `provider=auto`）已全部实现并经 PR #12 合入 main，第 7 节验收全部通过。第 5 节仅余 C1、B3、维护责任与发布动作四项开放。
 
-评估结论：评审的 11 条问题与 1 项部署前提中，**6 条接纳或部分接纳**（A2、B1、B2、B4、C2、C3），**1 条只接纳文档纠偏**（A1），**A3、A4、C1、B3 与部署/升级事项待确认**（见第 5 节）。
+评估结论：评审的 11 条问题与 1 项部署前提中，**6 条接纳或部分接纳（已实现）**（A2、B1、B2、B4、C2、C3），**1 条按目标态实现**（A1，`provider=auto`）；**A3/A4 已凭 Run C 数据决议**；C1、B3 与部署/升级事项见第 5 节。
 
 ## 1. 现状（代码事实）
 
@@ -132,19 +132,19 @@ cacheable=lambda response: bool(response.results) and not response.degraded and 
 - 空结果不再命中缓存：调用方会看到同一空查询重复请求上游；响应字段不变，但缓存行为属于可感知变化，需要写入 `CHANGELOG.md`。
 - 旧缓存 payload 缺少新字段也能通过校验（新字段有默认值）；但缓存键因新增 `question` 参数而变化，升级后首次查询会回源一次，属于预期的一次性失效。
 - `sources[].error` 在 `status="ok"` 且 `degraded=true` 时表示非致命降级；不新增枚举值，避免收紧现有客户端。
-- 不新增端点，不改 `/v1` 前缀，不改变 `provider` 现有取值（`auto` 未实现）。
+- 不新增端点，不改 `/v1` 前缀；3.7 增补后 `provider` 枚举新增 `auto`（S1，`/v1/meta` 自动生效），其余取值不变。
 
 ## 5. 决议与待确认项
 
-> 2026-12-11 更新：SearXNG 已部署并完成 Run C 同口径对比（Run B 查询词逐字复用，走线上网关，证据在部署方本地 `.local/runc_2026-12-11.json`）。A3/A4 已决议：**默认 `provider` 保持 `searxng`，无需代码变更**；`provider=auto` 维持不做（线上未配置 `DEEPSEEK_API_KEY`，前置条件不满足）。DeepSeek 保留为显式选项，其相对优势是跨语言查询与 `summary` 长摘要。
+> 2026-12-11 更新：SearXNG 已部署并完成 Run C 同口径对比（Run B 查询词逐字复用，走线上网关，证据在部署方本地 `.local/runc_2026-12-11.json`）。A3/A4 已决议：**默认 `provider` 保持 `searxng`，无需代码变更**；`provider=auto` 已按目标态实现（PR #12，见第 3.7 节）。DeepSeek 保留为显式选项，其相对优势是跨语言查询与 `summary` 长摘要；线上配置 `DEEPSEEK_API_KEY` 后 auto 即为完整能力。
 
 | 编号 | 内容 | 决议/状态 | 依据 |
 |---|---|---|---|
 | A3 | 默认 `provider` | **已决议：保持 `searxng`** | Run C：OSS 官方命中 4/5 vs Run B 1/5（多为第 1 名精确），学术/通用持平且精确度更高，P50 延迟约为 DeepSeek 一半，单次 ¥0；SearXNG 已部署且引擎健康 |
 | A4 | Run C | **已执行** | 与 Run B 同口径对比完成；DeepSeek 因线上未配置 key 未重跑，沿用 Run B 数据（存在索引漂移） |
 | A1 | `provider=auto` | **已决议：按目标态实现**（见第 3.7 节）——双源配置齐全即满血（searxng 优先、deepseek 兜底）；缺配置时明确提示，不静默降级 | Run C 选型（默认 searxng）不变；auto 把选型变成可自愈能力。原“前置条件不满足故不做”的口径按目标态原则修正 |
-| C1 | 暴露 `engines` / `categories` | 待确认 | 等明确学术/新闻/中文引擎场景后再加 |
-| B3 | DeepSeek 直连基准重跑 | 待确认 | 官方契约确认 `authority`、`rerank_score` 为必返字段；修订措辞或单次实测即可 |
+| C1 | 暴露 `engines` / `categories` | **已决议：暂不暴露**（2026-12-11） | 等明确学术/新闻/中文引擎场景后再加，避免无场景的 API 面；与原建议一致 |
+| B3 | DeepSeek 直连基准重跑 | **已决议：措辞修订关闭** | 官方契约确认 `authority`、`rerank_score` 为必返字段，缺失系旧插件裁剪；复核注记已写入 `.local/baseline-2026-12-10.md` §8.5 |
 | 部署 | SearXNG 同机部署与维护 | **已部署**（2026-12-10），引擎健康验收通过；维护责任仍待明确 | 步骤见 [searxng-deployment.md](searxng-deployment.md) |
 | 升级 | 线上升级到含 #9 的发布 tag | **已升级**（`/v1/meta` 已含 web 端点）；A2 加固合入后需再次发布并重新分发 `retrieval-hub` skill | 作为独立发布动作执行 |
 
@@ -166,21 +166,20 @@ cacheable=lambda response: bool(response.results) and not response.degraded and 
 6. 文档同步：README、[client-guide.md](client-guide.md)、[architecture.md](architecture.md)、[data-sources.md](data-sources.md)、`CHANGELOG.md`；A1 文档纠偏一并完成。
 7. 提交：`feat(web): harden searxng degradation and cache policy`（实现阶段执行，本设计不提交代码）。
 
-## 7. 验收标准
+## 7. 验收标准（2026-12-11 实现轮全部通过）
 
-- [ ] 上述新增用例全部通过，且原有 `tests/test_web_search_api.py` 的缓存命中用例仍通过。
-- [ ] 引擎全部不可用返回 503，不返回 `results: []`；部分不可用返回 200 + `degraded=true` + `sources[].error`。
-- [ ] 空结果与降级结果不写缓存；非空正常结果仍按 6 小时缓存。
-- [ ] `language_applied` 三态与 `question` 透传/拒绝行为符合第 3 节。
-- [ ] `python -m pytest`、`ruff check .`、`ruff format --check .` 通过。
-- [ ] 覆盖率门禁：`python -m pytest --cov=app --cov-report=xml:coverage.xml` 后 `python .agents/scripts/coverage_gate.py --coverage coverage.xml`，本轮改动行覆盖率 ≥ 80%。
-- [ ] `python .agents/scripts/check_version.py` 通过。
-- [ ] `git status` 只含预期文件。
+- [x] 上述新增用例全部通过，且原有 `tests/test_web_search_api.py` 的缓存命中用例仍通过。
+- [x] 引擎全部不可用返回 503，不返回 `results: []`；部分不可用返回 200 + `degraded=true` + `sources[].error`。
+- [x] 空结果与降级结果不写缓存；非空正常结果仍按 6 小时缓存。
+- [x] `language_applied` 三态与 `question` 透传/拒绝行为符合第 3 节。
+- [x] `python -m pytest`、`ruff check .`、`ruff format --check .` 通过。
+- [x] 覆盖率门禁：增量行覆盖率 94.5%（web 相关文件 72/72、auto 编排 48/50，阈值 80%）。
+- [x] `python .agents/scripts/check_version.py` 通过。
+- [x] `git status` 只含预期文件。
 
 ## 8. 不在本设计范围
 
-- `provider=auto` 自动故障切换（A1 待确认）；
-- 默认 `provider` 变更（A3 待确认）与 Run C 评测（A4 待确认）；
-- `engines` / `categories` 暴露（C1 待确认）；
-- SearXNG 部署执行、线上 tag 升级与 `retrieval-hub` skill 重新分发；部署形态与步骤见 [searxng-deployment.md](searxng-deployment.md)；
+- `engines` / `categories` 暴露（C1 待确认，见第 5 节）；
+- B3 的 DeepSeek 直连实测（措辞修订已完成，见 `.local/baseline-2026-12-10.md` §8.5 复核注记）；
+- SearXNG 部署执行与线上升级已完成；**发布 v0.3.0 并重新分发 `retrieval-hub` skill** 为发布动作（skill 正文已补 web 端点，`metadata.version` 随 tag 升级）；
 - `/v1/fetch` 与电商链路：评审未提出需在本轮处理的问题。

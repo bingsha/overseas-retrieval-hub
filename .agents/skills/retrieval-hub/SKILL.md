@@ -1,9 +1,9 @@
 ---
 name: retrieval-hub
-description: Query the overseas retrieval gateway for GitHub repos, releases, commit files, OSV vulnerabilities, deps.dev package metadata and OpenAlex scholarly works. Use when the user asks about open-source project metadata, dependency vulnerabilities, package licenses/dependencies, or academic papers that need source URLs and fetch timestamps.
+description: Query the overseas retrieval gateway for GitHub repos, releases, commit files, OSV vulnerabilities, deps.dev package metadata, OpenAlex scholarly works, Amazon product price snapshots, general web page discovery (SearXNG/DeepSeek/auto) and controlled page fetching with clean text extraction. Use when the user asks about open-source project metadata, dependency vulnerabilities, package licenses/dependencies, academic papers, Amazon ASIN prices, or finding official web pages and reading page content that need source URLs and fetch timestamps.
 license: MIT
 metadata:
-  version: 0.2.0
+  version: 0.3.0
   api_version: 1
 ---
 
@@ -26,7 +26,11 @@ Use the deployed HTTP API as the source of truth. Never invent results when the 
 curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" "$RETRIEVAL_BASE_URL/v1/meta"
 ```
 
-If the returned `api_version` is greater than this skill's `metadata.api_version`, tell the user to reinstall the skill from a newer `vX.Y.Z` tag before continuing.
+Compare the meta response with this skill's frontmatter versions:
+
+- `api_version` greater than `metadata.api_version`: the gateway shipped deprecation or breaking changes. Tell the user to reinstall the skill from a newer `vX.Y.Z` tag before continuing.
+- `service_version` greater than `metadata.version`: the gateway shipped new capabilities that this skill does not document. Suggest reinstalling the skill from the matching `vX.Y.Z` tag; meanwhile keep using the endpoints this skill already documents (verify each request against `/v1/meta`).
+- `service_version` lower than `metadata.version`: the server is older than the skill. Some documented endpoints may not exist yet; treat `/v1/meta` as the contract, do not call undocumented endpoints, and tell the user to upgrade the server.
 
 ## Rules
 
@@ -92,6 +96,32 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 ```
 
 Only `provider=amazon_page` and `marketplace=amazon_us` are supported. A 503 `robots_blocked` means the source forbids fetching; report it and do not retry through other paths.
+
+### General web page discovery
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/web/search?provider=searxng&query=QUERY&limit=10"
+```
+
+- `provider`: `searxng` (self-hosted default), `deepseek` (managed; adds a `summary` long abstract and stronger cross-language matching), or `auto` (searxng first; falls back to deepseek on failure, response flagged `degraded: true` with per-upstream `sources` detail).
+- `query` is max 128 chars; optional `language` (e.g. `en`, `zh-CN`); optional `question` (the original user question, deepseek only — forwarded to improve query understanding).
+- Results are discovery-layer only: title/url/snippet plus upstream ranking signals. Never present them as structured facts (prices, versions, vulnerability ids).
+- `query.language_applied: false` means the language filter was NOT applied (deepseek dropped the `lang:` operator near the 128-char cap).
+- Empty `results` with a `reason` is a genuine no-match, not an error; do not retry it as a failure.
+- `degraded: true` with `sources[].error` means partial upstream trouble; report it alongside the results.
+- `metadata.score` (searxng) and `metadata.rerank_score` (deepseek) are not comparable across providers.
+
+### Controlled page fetch
+
+```bash
+curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
+  "$RETRIEVAL_BASE_URL/v1/fetch?url=https%3A%2F%2Fexample.com%2Fdocs"
+```
+
+- Public http(s) URLs only (port 80/443); localhost, private, link-local and metadata addresses are rejected.
+- Error mapping: 404 → `not_found`; timeout → `upstream_unavailable`; anti-bot/JS-check pages → `access_blocked`; no extractable body → `parse_failed`. None of these mean "success but empty" — report the error code, do not fabricate content.
+- `truncated: true` means the body hit the server-side text limit; the `content_hash` pins the exact text you received.
 
 ## Answer format
 
