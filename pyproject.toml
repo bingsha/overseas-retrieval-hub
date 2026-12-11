@@ -1,6 +1,6 @@
 [project]
 name = "overseas-retrieval-hub"
-version = "0.3.0"
+version = "0.3.1"
 description = "海外检索网关：为跨境电商、开源查询与学术研究提供统一、可缓存、可溯源的检索 API"
 requires-python = ">=3.12"
 dependencies = [
