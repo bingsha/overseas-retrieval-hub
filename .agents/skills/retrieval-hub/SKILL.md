@@ -3,7 +3,7 @@ name: retrieval-hub
 description: Query the overseas retrieval gateway for GitHub repos, releases, commit files, OSV vulnerabilities, deps.dev package metadata, OpenAlex scholarly works, Amazon product price snapshots, general web page discovery (SearXNG/DeepSeek/auto) and controlled page fetching with clean text extraction. Use when the user asks about open-source project metadata, dependency vulnerabilities, package licenses/dependencies, academic papers, Amazon ASIN prices, or finding official web pages and reading page content that need source URLs and fetch timestamps.
 license: MIT
 metadata:
-  version: 0.2.0
+  version: 0.3.0
   api_version: 1
 ---
 

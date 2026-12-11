@@ -143,8 +143,8 @@ cacheable=lambda response: bool(response.results) and not response.degraded and 
 | A3 | 默认 `provider` | **已决议：保持 `searxng`** | Run C：OSS 官方命中 4/5 vs Run B 1/5（多为第 1 名精确），学术/通用持平且精确度更高，P50 延迟约为 DeepSeek 一半，单次 ¥0；SearXNG 已部署且引擎健康 |
 | A4 | Run C | **已执行** | 与 Run B 同口径对比完成；DeepSeek 因线上未配置 key 未重跑，沿用 Run B 数据（存在索引漂移） |
 | A1 | `provider=auto` | **已决议：按目标态实现**（见第 3.7 节）——双源配置齐全即满血（searxng 优先、deepseek 兜底）；缺配置时明确提示，不静默降级 | Run C 选型（默认 searxng）不变；auto 把选型变成可自愈能力。原“前置条件不满足故不做”的口径按目标态原则修正 |
-| C1 | 暴露 `engines` / `categories` | 待确认 | 等明确学术/新闻/中文引擎场景后再加 |
-| B3 | DeepSeek 直连基准重跑 | 待确认 | 官方契约确认 `authority`、`rerank_score` 为必返字段；修订措辞或单次实测即可 |
+| C1 | 暴露 `engines` / `categories` | **已决议：暂不暴露**（2026-12-11） | 等明确学术/新闻/中文引擎场景后再加，避免无场景的 API 面；与原建议一致 |
+| B3 | DeepSeek 直连基准重跑 | **已决议：措辞修订关闭** | 官方契约确认 `authority`、`rerank_score` 为必返字段，缺失系旧插件裁剪；复核注记已写入 `.local/baseline-2026-12-10.md` §8.5 |
 | 部署 | SearXNG 同机部署与维护 | **已部署**（2026-12-10），引擎健康验收通过；维护责任仍待明确 | 步骤见 [searxng-deployment.md](searxng-deployment.md) |
 | 升级 | 线上升级到含 #9 的发布 tag | **已升级**（`/v1/meta` 已含 web 端点）；A2 加固合入后需再次发布并重新分发 `retrieval-hub` skill | 作为独立发布动作执行 |
 

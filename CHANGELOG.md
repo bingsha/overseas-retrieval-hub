@@ -3,7 +3,7 @@
 本文件记录对调用方可见的服务契约与 skill 制品变更。版本号的唯一真源是 git annotated tag
 `vX.Y.Z`；CHANGELOG 标题只跟随 tag，不决定版本。
 
-## [Unreleased]
+## [0.3.0] - 2026-12-11
 
 ### Added
 
