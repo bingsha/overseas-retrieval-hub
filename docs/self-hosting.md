@@ -280,7 +280,7 @@ overseas-retrieval-hub/
 
 ## 11. 暂不部署的部分
 
-- **SearXNG**：当前未部署；需要通用网页发现时按 [searxng-deployment.md](searxng-deployment.md) 执行，仍与网关同机、只监听 `127.0.0.1`。
+- **SearXNG**：按 [searxng-deployment.md](searxng-deployment.md) 部署与管理，与网关同机、只监听 `127.0.0.1`。
 - **计算面 worker**：契约已预留（`jobs` 表），按第 10.2 节触发线再接入，本文档无需改动。
 
 ## 12. SearXNG 部署

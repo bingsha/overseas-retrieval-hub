@@ -53,8 +53,13 @@ async def serve_cached[T: BaseModel](
     source: str,
     source_id: str,
     source_url: str,
+    cacheable: Callable[[T], bool] | None = None,
 ) -> T:
-    """Serve a response model through the TTL cache with stale fallback."""
+    """Serve a response model through the TTL cache with stale fallback.
+
+    ``cacheable`` 为 None 时维持旧行为（全部写入）；传入谓词后，判定为
+    不可缓存的响应（如空结果、降级结果）只返回、不写缓存。
+    """
     entry = None
     if cache is not None:
         try:
@@ -83,7 +88,7 @@ async def serve_cached[T: BaseModel](
                 return stale_response
         raise
 
-    if cache is not None:
+    if cache is not None and (cacheable is None or cacheable(response)):
         try:
             await asyncio.to_thread(
                 cache.set,

@@ -2,7 +2,7 @@
 
 本文件是 SearXNG 的独立部署指南，供海外检索网关的 `/v1/web/search?provider=searxng` 使用。它可以随本仓库维护，也可以复制到部署环境单独维护；与网关的契约集中在第 5 节，安装与运维部分不依赖网关代码。
 
-> 当前状态：项目默认没有部署 SearXNG，网关可用 `provider=deepseek` 单源运行。需要多引擎覆盖、隐私或成本优化时再按本指南部署。
+> 部署状态因环境而异；本指南假设从零安装，部署后的实测记录留在部署方内部。
 
 ## 0. 部署形态
 
@@ -175,7 +175,7 @@ GET http://127.0.0.1:8080/search
 - `format=json` 必须在 `settings.yml` 的 `search.formats` 中启用，否则网关收到 403 并映射为 `server_misconfigured`；
 - 响应必须含 `results` 数组；`unresponsive_engines` 是 `[engine, message]` 二元组数组；
 - 调用时显式传 `provider=searxng`，不要依赖默认值；
-- **A2 加固尚未实现前**，网关会把“引擎全部不可用”误判为 `results: []` 并缓存 6 小时；部署后先用第 6 节直接检查 SearXNG，不要用网关空结果判断引擎健康。
+- 引擎全部不可用时网关返回 503 `upstream_unavailable`；部分不可用时返回 200 并标 `degraded=true`，`sources[].error` 列出不可用引擎。空结果与降级结果不写缓存。
 
 ## 6. 验收
 
@@ -200,7 +200,7 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 |---|---|
 | `/search?format=json` 返回 403 | `settings.yml` 的 `search.formats` 没有 `json`；补上后重启 `searxng` |
 | 网关返回 503 `server_misconfigured` | `.env` 没有 `SEARXNG_BASE_URL`，或改完没重启网关 |
-| 网关返回 503 `upstream_unavailable`（A2 实现后） | 查 `unresponsive_engines`：网络/DNS、出口 IP 被限流或 CAPTCHA；先减少引擎，再考虑 Brave API 等带 key 的引擎 |
+| 网关返回 503 `upstream_unavailable` | 查 `unresponsive_engines`：网络/DNS、出口 IP 被限流或 CAPTCHA；先减少引擎，再考虑 Brave API 等带 key 的引擎 |
 | 回环请求被 429 | `server.limiter` 仍为 `true`；私有实例设为 `false` |
 | uWSGI 报找不到 `python3` 插件 | 确认已装 `uwsgi-plugin-python3`，且 `plugins = python3` |
 | 服务被 OOM 杀死 | 降低 `workers`/`threads`，或按实测提高 `MemoryMax`；不要与网关抢同一份余量 |

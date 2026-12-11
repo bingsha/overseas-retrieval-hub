@@ -95,7 +95,7 @@ def test_meta_reports_contract(client: TestClient) -> None:
     assert endpoints["/v1/egress"]["params"] == []
 
     web_params = {param["name"]: param for param in endpoints["/v1/web/search"]["params"]}
-    assert set(web_params) == {"provider", "query", "language", "limit"}
+    assert set(web_params) == {"provider", "query", "language", "question", "limit"}
     assert web_params["provider"]["enum"] == sorted(WEB_PROVIDERS)
     assert web_params["query"]["required"] is True
 

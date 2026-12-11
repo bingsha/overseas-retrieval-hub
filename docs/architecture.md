@@ -25,7 +25,7 @@ Caddy（TLS / 反向代理，可选）
   │   └─ OpenAlex / Crossref / Semantic Scholar / arXiv 等
   ├─ 通用网页检索
   │   ├─ 私有 SearXNG
-  │   └─ 托管搜索 API（可选故障切换）
+  │   └─ 托管搜索 API（显式选择或 auto 兜底）
   ├─ 网页抓取与正文提取
   │   └─ HTTPX + BeautifulSoup（JSON-LD / OpenGraph 优先）
   └─ SQLite
@@ -140,7 +140,7 @@ OSS 结果统一保留 `source`、`source_url`、`url`、`fetched_at`、`cached`
 
 ### 6.1 已实现的缓存与限流
 
-`app/store/` 提供 SQLite TTL 缓存与任务队列表，缓存按数据源分级：GitHub 仓库 10 分钟、Release 5 分钟、按 commit SHA 的代码快照长期保存（内容不可变）、OSV 与 deps.dev 1 小时、OpenAlex 24 小时、网页搜索 6 小时、抓取正文 24 小时、电商搜索与 listing 矩阵当日有效（到 UTC 零点）。命中时结果标 `cached: true` 并保留原始 `fetched_at`；条目过期后若上游返回 429/5xx/超时，返回旧值并同时标 `cached: true` 与 `stale: true`；404、参数错误与解析失败不回退旧值，避免把已删除资源伪装成可用数据。
+`app/store/` 提供 SQLite TTL 缓存与任务队列表，缓存按数据源分级：GitHub 仓库 10 分钟、Release 5 分钟、按 commit SHA 的代码快照长期保存（内容不可变）、OSV 与 deps.dev 1 小时、OpenAlex 24 小时、网页搜索 6 小时（仅缓存非空且未降级的结果）、抓取正文 24 小时、电商搜索与 listing 矩阵当日有效（到 UTC 零点）。命中时结果标 `cached: true` 并保留原始 `fetched_at`；条目过期后若上游返回 429/5xx/超时，返回旧值并同时标 `cached: true` 与 `stale: true`；404、参数错误与解析失败不回退旧值，避免把已删除资源伪装成可用数据。
 
 调用方限流按 token 指纹分桶，默认 60 次/分钟（`RATE_LIMIT_PER_MINUTE`，0 关闭），超限返回 429 与 `Retry-After`。上游限流按 provider 分桶（`UPSTREAM_RATE_LIMIT_PER_MINUTE`，默认 60），桶空时短暂等待而非直接失败，避免冷缓存批量刷新被误判为故障。两项限流均为进程内状态，与单 worker 部署一致。
 

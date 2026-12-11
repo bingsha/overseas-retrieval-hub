@@ -53,6 +53,7 @@ _WEB_SEARCH_PARAMS = [
     ParamSpec(name="provider", enum=sorted(WEB_PROVIDERS)),
     ParamSpec(name="query", required=True),
     ParamSpec(name="language"),
+    ParamSpec(name="question", required_when="provider=deepseek（可选）"),
     ParamSpec(name="limit"),
 ]
 

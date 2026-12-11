@@ -2,6 +2,8 @@
 
 本文件是 `/v1/web/search` 在 #9 落地后的加固设计，输入是外部评审意见（本地文件 `.local/overseas-retrieval-hub-web-search-review.md`，不随仓库分发）。它只描述将要实现的目标，不代表当前已可用；实现状态以 [README.md](../README.md) 与 [roadmap.md](roadmap.md) 为准。
 
+> 2026-12-11 更新：第 3 节（A2、B1、B2 部分、B4、C2、C3）已实现并通过验收；第 5 节待确认项仍开放。
+
 评估结论：评审的 11 条问题与 1 项部署前提中，**6 条接纳或部分接纳**（A2、B1、B2、B4、C2、C3），**1 条只接纳文档纠偏**（A1），**A3、A4、C1、B3 与部署/升级事项待确认**（见第 5 节）。
 
 ## 1. 现状（代码事实）
@@ -94,6 +96,36 @@ cacheable=lambda response: bool(response.results) and not response.degraded and 
 - [client-guide.md](client-guide.md) 第 3.9 节补充：SearXNG 的 `score` 是引擎位置分的合并值，DeepSeek 的 `rerank_score` 是 0–3 的相关度分数，两者不可跨 provider 比较；同时补充 `language_applied`、`question` 与新的缓存口径。
 - [architecture.md](architecture.md) 第 6.1 节把“网页搜索 6 小时”补充为“仅缓存非空且未降级的结果”。
 
+### 3.7 `provider=auto`（目标态，2026-12-11 增补）
+
+设计口径按目标态写：**双源配置齐全即满血；单源缺配置时给明确提示或兜底，不静默降级**。Run C 结论（默认 `searxng`）不变——auto 的语义是“searxng 优先，失败兜底 deepseek”，把 Run C 的选型变成可自愈的能力。
+
+**行为矩阵**（`provider=auto`）：
+
+| SearXNG | DeepSeek | 行为 | `degraded` | `sources` |
+|---|---|---|---|---|
+| 正常且非空 | 任意 | 返回 SearXNG 结果（与 `provider=searxng` 相同） | `false` | `searxng ok` |
+| 正常但空 | 任意 | 返回空 + `reason`；**不兜底**（空结果是真实无匹配，兜底会让每个无匹配查询产生付费调用） | `false` | `searxng ok` |
+| 失败（引擎全挂/限流/超时/未配置） | 已配置 | DeepSeek 兜底，结果 `source=deepseek` | `true` | `searxng failed(原因)` + `deepseek ok` |
+| 失败 | 未配置 | 抛出原错误，message 追加提示 `DEEPSEEK_API_KEY is not configured on the server; auto fallback unavailable` | — | — |
+| 未配置 | 已配置 | 直接 DeepSeek，标 `degraded=true` 提示主源缺配置 | `true` | `searxng failed(not configured)` + `deepseek ok` |
+| 未配置 | 未配置 | 503 `server_misconfigured`，message 同时列出 `SEARXNG_BASE_URL` 与 `DEEPSEEK_API_KEY` | — | — |
+
+**实现要点**：
+
+- `WebProvider` 增加 `"auto"`；`WebSearchResult.source` 收紧为 `Literal["searxng", "deepseek"]`（结果只来自真实上游，回显真实来源）；`query.provider` 回显 `"auto"`。
+- 缓存 namespace `web:auto`，TTL 6 小时，与显式 provider 的缓存键天然隔离；兜底产生的 `degraded=true` 响应沿用 3.2 的不缓存规则。
+- 兜底触发条件是主源 `ApiError`（引擎全挂、限流、超时、未配置），不含“正常但空”；限流桶按实际上游分别计数（searxng、deepseek 各自 acquire）。
+- 过期缓存的 stale 回退不变：auto 的过期缓存只在主源瞬时失败时回放，并标 `stale=true`。
+
+**提示面（配置不完整时的可见性）**：
+
+- `provider=deepseek` 且 key 缺失：维持现有 503 `server_misconfigured` 提示。
+- `provider=auto` 且 key 缺失：错误 message 明确指出兜底不可用及缺失的配置项。
+- [`.env.example`](../.env.example) 的 `DEEPSEEK_API_KEY` 注释补充“配置后 `provider=auto` 可在 SearXNG 故障时兜底”。
+
+**契约影响**：`provider` 枚举新增 `auto` 属 S1（新增枚举取值，`/v1/meta` 自动生效）；其余字段复用 3.1–3.6 的语义，无新增响应字段。
+
 ## 4. 契约与兼容性影响
 
 - 新增参数 `question` 属于 S1（新增可选参数）；新增响应字段 `query.language_applied`、`query.question` 属于 S1（新增响应字段）。
@@ -102,17 +134,19 @@ cacheable=lambda response: bool(response.results) and not response.degraded and 
 - `sources[].error` 在 `status="ok"` 且 `degraded=true` 时表示非致命降级；不新增枚举值，避免收紧现有客户端。
 - 不新增端点，不改 `/v1` 前缀，不改变 `provider` 现有取值（`auto` 未实现）。
 
-## 5. 待确认项（未进入本次设计）
+## 5. 决议与待确认项
 
-| 编号 | 待确认内容 | 选项与影响 | 建议 |
+> 2026-12-11 更新：SearXNG 已部署并完成 Run C 同口径对比（Run B 查询词逐字复用，走线上网关，证据在部署方本地 `.local/runc_2026-12-11.json`）。A3/A4 已决议：**默认 `provider` 保持 `searxng`，无需代码变更**；`provider=auto` 维持不做（线上未配置 `DEEPSEEK_API_KEY`，前置条件不满足）。DeepSeek 保留为显式选项，其相对优势是跨语言查询与 `summary` 长摘要。
+
+| 编号 | 内容 | 决议/状态 | 依据 |
 |---|---|---|---|
-| A1 | 是否实现 `provider=auto` | 实现后 SearXNG 失败自动降级到 DeepSeek，响应标 `degraded`；但会引入付费源的无感调用与成本边界问题 | 先只做文档纠偏；等 Run C 与默认 provider 定论后再评估 `auto` |
-| A3 | 默认 `provider` | 保持 `searxng`（当前部署未配置即 503）；改为 `deepseek`（对调用方可见的 S2 语义变更）；或改为必填（最显式，但破坏省略参数的调用） | 改为 `deepseek` 并记入 CHANGELOG，Run C 后再复核；或直接改必填 |
-| A4 | 是否跑 Run C | 需要先部署 SearXNG；与 Run B 同口径比较 OSS、学术、通用、电商与延迟/成本 | 部署后执行；未完成前不宣称 SearXNG 优于或劣于 DeepSeek |
-| C1 | 是否暴露 `engines` / `categories` | 能释放 SearXNG 多引擎与垂直源能力；但引擎名依赖部署配置，需要参数校验、缓存键扩展与文档维护 | 暂不暴露；等明确学术/新闻/中文场景后再加 |
-| B3 | 是否重跑 DeepSeek 直连基准 | 官方契约确认 `authority`、`rerank_score` 为必返字段；评审所述“缺失”来自旧插件裁剪，不是 API 契约 | 修订 `.local/baseline-2026-12-10.md` 措辞；如需实证，单次直连调用确认（成本低于 ¥0.01），不改仓库文档 |
-| 部署 | SearXNG 是否同机部署、由谁维护 `settings.yml` 与引擎健康度 | 内存与 CPU 可承受，但突发型 CPU 与 IP 信誉是主要风险；完整步骤见 [searxng-deployment.md](searxng-deployment.md) | 先 `provider=deepseek` 单源上线；确需多引擎覆盖时再部署 |
-| 升级 | 线上实例是否升级到含 #9 的发布 tag | 升级前 `/v1/meta` 无 web 端点；升级后需按 annotated tag 重新分发 `retrieval-hub` skill | 作为独立发布动作执行，不在本设计内 |
+| A3 | 默认 `provider` | **已决议：保持 `searxng`** | Run C：OSS 官方命中 4/5 vs Run B 1/5（多为第 1 名精确），学术/通用持平且精确度更高，P50 延迟约为 DeepSeek 一半，单次 ¥0；SearXNG 已部署且引擎健康 |
+| A4 | Run C | **已执行** | 与 Run B 同口径对比完成；DeepSeek 因线上未配置 key 未重跑，沿用 Run B 数据（存在索引漂移） |
+| A1 | `provider=auto` | **已决议：按目标态实现**（见第 3.7 节）——双源配置齐全即满血（searxng 优先、deepseek 兜底）；缺配置时明确提示，不静默降级 | Run C 选型（默认 searxng）不变；auto 把选型变成可自愈能力。原“前置条件不满足故不做”的口径按目标态原则修正 |
+| C1 | 暴露 `engines` / `categories` | 待确认 | 等明确学术/新闻/中文引擎场景后再加 |
+| B3 | DeepSeek 直连基准重跑 | 待确认 | 官方契约确认 `authority`、`rerank_score` 为必返字段；修订措辞或单次实测即可 |
+| 部署 | SearXNG 同机部署与维护 | **已部署**（2026-12-10），引擎健康验收通过；维护责任仍待明确 | 步骤见 [searxng-deployment.md](searxng-deployment.md) |
+| 升级 | 线上升级到含 #9 的发布 tag | **已升级**（`/v1/meta` 已含 web 端点）；A2 加固合入后需再次发布并重新分发 `retrieval-hub` skill | 作为独立发布动作执行 |
 
 ## 6. 实施步骤
 

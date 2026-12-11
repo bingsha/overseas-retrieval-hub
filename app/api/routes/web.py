@@ -19,7 +19,7 @@ from app.models.web import FetchResponse, WebSearchResponse
 from app.services.fetch import FetchService
 from app.services.web import WebSearchService, as_web_provider
 
-SUPPORTED_PROVIDERS = frozenset({"searxng", "deepseek"})
+SUPPORTED_PROVIDERS = frozenset({"auto", "searxng", "deepseek"})
 LANGUAGE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$")
 
 router = APIRouter(
@@ -37,7 +37,12 @@ async def search_web(
     service: Annotated[WebSearchService, Depends(get_web_search_service)],
     provider: Annotated[
         str,
-        Query(description="Upstream provider: searxng or deepseek"),
+        Query(
+            description=(
+                "Upstream provider: auto (searxng preferred, deepseek fallback), "
+                "searxng or deepseek"
+            )
+        ),
     ] = "searxng",
     query: Annotated[
         str | None,
@@ -46,6 +51,14 @@ async def search_web(
     language: Annotated[
         str | None,
         Query(min_length=2, max_length=10, description="Preferred language, e.g. en or zh-CN"),
+    ] = None,
+    question: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=128,
+            description="Original user question (deepseek only, forwarded as ori_question)",
+        ),
     ] = None,
     limit: Annotated[
         int,
@@ -59,12 +72,21 @@ async def search_web(
             ErrorCode.INVALID_REQUEST,
             f"unsupported provider: {provider}; expected one of {supported}",
         )
+    if question is not None and not question.strip():
+        raise ApiError(400, ErrorCode.INVALID_REQUEST, "invalid request parameter: question")
+    if provider == "searxng" and question is not None:
+        raise ApiError(
+            400,
+            ErrorCode.INVALID_REQUEST,
+            "question is only supported with provider=deepseek",
+        )
     query = require_query_param("query", query)
     return await service.search(
         as_web_provider(provider),
         query,
         language=_normalise_language(language),
         limit=limit,
+        question=question,
     )
 
 
