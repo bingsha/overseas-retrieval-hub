@@ -3,13 +3,45 @@ name: retrieval-hub
 description: Query the overseas retrieval gateway for GitHub repos, releases, commit files, OSV vulnerabilities, deps.dev package metadata, OpenAlex scholarly works, Amazon product price snapshots, general web page discovery (SearXNG/DeepSeek/auto) and controlled page fetching with clean text extraction. Use when the user asks about open-source project metadata, dependency vulnerabilities, package licenses/dependencies, academic papers, Amazon ASIN prices, or finding official web pages and reading page content that need source URLs and fetch timestamps.
 license: MIT
 metadata:
-  version: 0.3.0
+  version: 0.3.1
   api_version: 1
 ---
 
 # Overseas Retrieval Hub
 
 Use the deployed HTTP API as the source of truth. Never invent results when the API fails.
+
+## When to use this skill
+
+Activate when the user asks for information that needs a source URL and fetch timestamp, for example:
+
+- "what is the latest release / default branch / recent commits of this repo"
+- "does this package version have known CVEs"
+- "what licence and dependencies does this package have"
+- "find this paper, its DOI, or its open-access PDF"
+- "what is the current price of this Amazon ASIN"
+- "where is the official documentation for X, and what does that page say"
+
+Route by question type — prefer structured endpoints over discovery:
+
+| Question | Use | Do not use |
+|---|---|---|
+| Repo metadata, releases, file at a commit SHA | `/v1/oss/search?provider=github` | web search (second-hand pages) |
+| Vulnerabilities for a package version | `/v1/oss/search?provider=osv` | web search |
+| Licences, dependency graph | `/v1/oss/search?provider=deps.dev` | web search |
+| Paper metadata, DOI, open-access link | `/v1/scholar/search` | web search (only for finding the publisher page) |
+| Amazon price snapshot | `/v1/ecommerce/search` | web search or `/v1/fetch` (unreliable on Amazon) |
+| Finding an official page you do not know the URL of | `/v1/web/search` | guessing URLs |
+| Reading the body of a known page | `/v1/fetch` | ad-hoc scraping |
+
+Do **not** use this skill when:
+
+- the answer lives in local files or the local repo — use local tools instead;
+- the question needs no external sourcing (general reasoning, definitions);
+- the content requires login, payment or bypassing anti-bot controls — refuse, never route around it;
+- the same URL was already fetched in this conversation — reuse it and check `cached` / `stale` first.
+
+If a structured endpoint returns `partial` or `degraded`, say which fields are missing instead of filling them from the discovery layer.
 
 ## Configuration
 
