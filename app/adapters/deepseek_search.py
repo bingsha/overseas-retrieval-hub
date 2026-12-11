@@ -47,6 +47,11 @@ class DeepseekSearchAdapter:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
 
+    @property
+    def configured(self) -> bool:
+        """供编排层判断兜底是否可用，不暴露密钥本身。"""
+        return bool(self._api_key)
+
     async def search(
         self,
         query: str,

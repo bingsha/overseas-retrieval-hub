@@ -13,6 +13,10 @@
   固定上游（可用 `EGRESS_URL` 覆盖）、进程内 60 秒缓存，不写 SQLite，日志只记国家。
 - 电商快照新增顶层 `availability`（`in_stock | ship_blocked | unknown`，默认 `unknown`），
   `field_status` 值域不变；SQLite schema 升级到 v4，旧行与旧通知 payload 仍可读取。
+- `GET /v1/web/search` 新增 `provider=auto`（目标态编排）：SearXNG 优先，引擎故障、
+  限流或超时时自动兜底 DeepSeek（需配置 `DEEPSEEK_API_KEY`），兜底响应标
+  `degraded=true` 并在 `sources` 说明各上游状态；SearXNG 正常但空结果不兜底；
+  配置缺失时错误信息明确提示缺失项，不静默降级。
 - `GET /v1/web/search` 新增可选参数 `question`（仅 `provider=deepseek`，透传上游
   `ori_question`）；响应 `query` 新增 `language_applied` 与 `question` 回显，
   `language_applied=false` 表示因 128 字符上限省略了 `lang:` 算子。

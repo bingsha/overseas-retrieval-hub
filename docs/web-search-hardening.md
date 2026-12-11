@@ -96,6 +96,36 @@ cacheable=lambda response: bool(response.results) and not response.degraded and 
 - [client-guide.md](client-guide.md) 第 3.9 节补充：SearXNG 的 `score` 是引擎位置分的合并值，DeepSeek 的 `rerank_score` 是 0–3 的相关度分数，两者不可跨 provider 比较；同时补充 `language_applied`、`question` 与新的缓存口径。
 - [architecture.md](architecture.md) 第 6.1 节把“网页搜索 6 小时”补充为“仅缓存非空且未降级的结果”。
 
+### 3.7 `provider=auto`（目标态，2026-12-11 增补）
+
+设计口径按目标态写：**双源配置齐全即满血；单源缺配置时给明确提示或兜底，不静默降级**。Run C 结论（默认 `searxng`）不变——auto 的语义是“searxng 优先，失败兜底 deepseek”，把 Run C 的选型变成可自愈的能力。
+
+**行为矩阵**（`provider=auto`）：
+
+| SearXNG | DeepSeek | 行为 | `degraded` | `sources` |
+|---|---|---|---|---|
+| 正常且非空 | 任意 | 返回 SearXNG 结果（与 `provider=searxng` 相同） | `false` | `searxng ok` |
+| 正常但空 | 任意 | 返回空 + `reason`；**不兜底**（空结果是真实无匹配，兜底会让每个无匹配查询产生付费调用） | `false` | `searxng ok` |
+| 失败（引擎全挂/限流/超时/未配置） | 已配置 | DeepSeek 兜底，结果 `source=deepseek` | `true` | `searxng failed(原因)` + `deepseek ok` |
+| 失败 | 未配置 | 抛出原错误，message 追加提示 `DEEPSEEK_API_KEY is not configured on the server; auto fallback unavailable` | — | — |
+| 未配置 | 已配置 | 直接 DeepSeek，标 `degraded=true` 提示主源缺配置 | `true` | `searxng failed(not configured)` + `deepseek ok` |
+| 未配置 | 未配置 | 503 `server_misconfigured`，message 同时列出 `SEARXNG_BASE_URL` 与 `DEEPSEEK_API_KEY` | — | — |
+
+**实现要点**：
+
+- `WebProvider` 增加 `"auto"`；`WebSearchResult.source` 收紧为 `Literal["searxng", "deepseek"]`（结果只来自真实上游，回显真实来源）；`query.provider` 回显 `"auto"`。
+- 缓存 namespace `web:auto`，TTL 6 小时，与显式 provider 的缓存键天然隔离；兜底产生的 `degraded=true` 响应沿用 3.2 的不缓存规则。
+- 兜底触发条件是主源 `ApiError`（引擎全挂、限流、超时、未配置），不含“正常但空”；限流桶按实际上游分别计数（searxng、deepseek 各自 acquire）。
+- 过期缓存的 stale 回退不变：auto 的过期缓存只在主源瞬时失败时回放，并标 `stale=true`。
+
+**提示面（配置不完整时的可见性）**：
+
+- `provider=deepseek` 且 key 缺失：维持现有 503 `server_misconfigured` 提示。
+- `provider=auto` 且 key 缺失：错误 message 明确指出兜底不可用及缺失的配置项。
+- [`.env.example`](../.env.example) 的 `DEEPSEEK_API_KEY` 注释补充“配置后 `provider=auto` 可在 SearXNG 故障时兜底”。
+
+**契约影响**：`provider` 枚举新增 `auto` 属 S1（新增枚举取值，`/v1/meta` 自动生效）；其余字段复用 3.1–3.6 的语义，无新增响应字段。
+
 ## 4. 契约与兼容性影响
 
 - 新增参数 `question` 属于 S1（新增可选参数）；新增响应字段 `query.language_applied`、`query.question` 属于 S1（新增响应字段）。
@@ -112,7 +142,7 @@ cacheable=lambda response: bool(response.results) and not response.degraded and 
 |---|---|---|---|
 | A3 | 默认 `provider` | **已决议：保持 `searxng`** | Run C：OSS 官方命中 4/5 vs Run B 1/5（多为第 1 名精确），学术/通用持平且精确度更高，P50 延迟约为 DeepSeek 一半，单次 ¥0；SearXNG 已部署且引擎健康 |
 | A4 | Run C | **已执行** | 与 Run B 同口径对比完成；DeepSeek 因线上未配置 key 未重跑，沿用 Run B 数据（存在索引漂移） |
-| A1 | `provider=auto` | 维持不做 | 前置条件（线上配置 DeepSeek key）不满足；恢复后可再评估 |
+| A1 | `provider=auto` | **已决议：按目标态实现**（见第 3.7 节）——双源配置齐全即满血（searxng 优先、deepseek 兜底）；缺配置时明确提示，不静默降级 | Run C 选型（默认 searxng）不变；auto 把选型变成可自愈能力。原“前置条件不满足故不做”的口径按目标态原则修正 |
 | C1 | 暴露 `engines` / `categories` | 待确认 | 等明确学术/新闻/中文引擎场景后再加 |
 | B3 | DeepSeek 直连基准重跑 | 待确认 | 官方契约确认 `authority`、`rerank_score` 为必返字段；修订措辞或单次实测即可 |
 | 部署 | SearXNG 同机部署与维护 | **已部署**（2026-12-10），引擎健康验收通过；维护责任仍待明确 | 步骤见 [searxng-deployment.md](searxng-deployment.md) |

@@ -127,6 +127,8 @@ curl -fsS --oauth2-bearer "$RETRIEVAL_API_TOKEN" \
 
 响应 `query.language_applied` 标明语言限定是否生效：未传 `language` 为 `null`，`deepseek` 因 128 字符上限省略 `lang:` 算子时为 `false`，正常附加为 `true`。降级语义：SearXNG 的 `unresponsive_engines` 非空且无结果时返回 503 `upstream_unavailable`（引擎故障，不是无匹配）；仍有结果时返回 200 并标 `degraded=true`，`sources[].error` 列出不可用引擎。`metadata.score`（searxng）是各引擎位置分的合并值，与 `deepseek` 的 `rerank_score`（0–3）语义不同，不可跨 provider 比较。
 
+`provider=auto` 按目标态编排：SearXNG 优先，引擎故障、限流或超时时自动兜底 DeepSeek（需服务器配置 `DEEPSEEK_API_KEY`），兜底响应标 `degraded=true`，`sources` 逐一给出两个上游的状态与失败原因。SearXNG 正常但空结果不兜底——空结果是真实无匹配，不产生付费调用。配置缺失时错误信息明确列出缺失项（如 `DEEPSEEK_API_KEY is not configured`），不会静默降级；双源配置齐全即为完整能力。结果的 `source` 字段始终回显实际上游。
+
 上游差异：`searxng` 只取第一页结果（通常约 20 条），`limit` 大于首页条数时静默少返回；`deepseek` 用 `count` 精确控制条数。`language` 在 `deepseek` 下以 `lang:` 算子附加到查询，query 接近 128 字符上限时会省略该算子（不截断查询本身，此时 `language_applied=false`）。
 
 ### 3.10 受控页面抓取

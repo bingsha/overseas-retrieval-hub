@@ -19,7 +19,7 @@ from app.models.web import FetchResponse, WebSearchResponse
 from app.services.fetch import FetchService
 from app.services.web import WebSearchService, as_web_provider
 
-SUPPORTED_PROVIDERS = frozenset({"searxng", "deepseek"})
+SUPPORTED_PROVIDERS = frozenset({"auto", "searxng", "deepseek"})
 LANGUAGE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$")
 
 router = APIRouter(
@@ -37,7 +37,12 @@ async def search_web(
     service: Annotated[WebSearchService, Depends(get_web_search_service)],
     provider: Annotated[
         str,
-        Query(description="Upstream provider: searxng or deepseek"),
+        Query(
+            description=(
+                "Upstream provider: auto (searxng preferred, deepseek fallback), "
+                "searxng or deepseek"
+            )
+        ),
     ] = "searxng",
     query: Annotated[
         str | None,

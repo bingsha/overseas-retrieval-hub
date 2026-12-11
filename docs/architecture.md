@@ -25,7 +25,7 @@ Caddy（TLS / 反向代理，可选）
   │   └─ OpenAlex / Crossref / Semantic Scholar / arXiv 等
   ├─ 通用网页检索
   │   ├─ 私有 SearXNG
-  │   └─ 托管搜索 API（调用方显式选择）
+  │   └─ 托管搜索 API（显式选择或 auto 兜底）
   ├─ 网页抓取与正文提取
   │   └─ HTTPX + BeautifulSoup（JSON-LD / OpenGraph 优先）
   └─ SQLite

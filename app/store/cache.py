@@ -26,6 +26,7 @@ CACHE_TTL_SECONDS: dict[str, int | None] = {
     "scholar:openalex": 86400,
     "web:searxng": 21600,
     "web:deepseek": 21600,
+    "web:auto": 21600,
     "web:fetch": 86400,
 }
 DEFAULT_CACHE_TTL_SECONDS = 600

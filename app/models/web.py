@@ -14,7 +14,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-WebProvider = Literal["searxng", "deepseek"]
+WebProvider = Literal["auto", "searxng", "deepseek"]
+# 搜索结果只可能来自真实上游；auto 只是编排语义，不是结果来源。
+ResultSource = Literal["searxng", "deepseek"]
 
 
 class WebSearchQuery(BaseModel):
@@ -46,7 +48,7 @@ class WebResultMetadata(BaseModel):
 class WebSearchResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source: WebProvider
+    source: ResultSource
     title: str
     url: str
     snippet: str | None = None
