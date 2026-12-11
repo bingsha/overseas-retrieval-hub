@@ -104,17 +104,19 @@ cacheable=lambda response: bool(response.results) and not response.degraded and 
 - `sources[].error` 在 `status="ok"` 且 `degraded=true` 时表示非致命降级；不新增枚举值，避免收紧现有客户端。
 - 不新增端点，不改 `/v1` 前缀，不改变 `provider` 现有取值（`auto` 未实现）。
 
-## 5. 待确认项（未进入本次设计）
+## 5. 决议与待确认项
 
-| 编号 | 待确认内容 | 选项与影响 | 建议 |
+> 2026-12-11 更新：SearXNG 已部署并完成 Run C 同口径对比（Run B 查询词逐字复用，走线上网关，证据在部署方本地 `.local/runc_2026-12-11.json`）。A3/A4 已决议：**默认 `provider` 保持 `searxng`，无需代码变更**；`provider=auto` 维持不做（线上未配置 `DEEPSEEK_API_KEY`，前置条件不满足）。DeepSeek 保留为显式选项，其相对优势是跨语言查询与 `summary` 长摘要。
+
+| 编号 | 内容 | 决议/状态 | 依据 |
 |---|---|---|---|
-| A1 | 是否实现 `provider=auto` | 实现后 SearXNG 失败自动降级到 DeepSeek，响应标 `degraded`；但会引入付费源的无感调用与成本边界问题 | 先只做文档纠偏；等 Run C 与默认 provider 定论后再评估 `auto` |
-| A3 | 默认 `provider` | 保持 `searxng`（当前部署未配置即 503）；改为 `deepseek`（对调用方可见的 S2 语义变更）；或改为必填（最显式，但破坏省略参数的调用） | 改为 `deepseek` 并记入 CHANGELOG，Run C 后再复核；或直接改必填 |
-| A4 | 是否跑 Run C | 需要先部署 SearXNG；与 Run B 同口径比较 OSS、学术、通用、电商与延迟/成本 | 部署后执行；未完成前不宣称 SearXNG 优于或劣于 DeepSeek |
-| C1 | 是否暴露 `engines` / `categories` | 能释放 SearXNG 多引擎与垂直源能力；但引擎名依赖部署配置，需要参数校验、缓存键扩展与文档维护 | 暂不暴露；等明确学术/新闻/中文场景后再加 |
-| B3 | 是否重跑 DeepSeek 直连基准 | 官方契约确认 `authority`、`rerank_score` 为必返字段；评审所述“缺失”来自旧插件裁剪，不是 API 契约 | 修订 `.local/baseline-2026-12-10.md` 措辞；如需实证，单次直连调用确认（成本低于 ¥0.01），不改仓库文档 |
-| 部署 | SearXNG 是否同机部署、由谁维护 `settings.yml` 与引擎健康度 | 内存与 CPU 可承受，但突发型 CPU 与 IP 信誉是主要风险；完整步骤见 [searxng-deployment.md](searxng-deployment.md) | 先 `provider=deepseek` 单源上线；确需多引擎覆盖时再部署 |
-| 升级 | 线上实例是否升级到含 #9 的发布 tag | 升级前 `/v1/meta` 无 web 端点；升级后需按 annotated tag 重新分发 `retrieval-hub` skill | 作为独立发布动作执行，不在本设计内 |
+| A3 | 默认 `provider` | **已决议：保持 `searxng`** | Run C：OSS 官方命中 4/5 vs Run B 1/5（多为第 1 名精确），学术/通用持平且精确度更高，P50 延迟约为 DeepSeek 一半，单次 ¥0；SearXNG 已部署且引擎健康 |
+| A4 | Run C | **已执行** | 与 Run B 同口径对比完成；DeepSeek 因线上未配置 key 未重跑，沿用 Run B 数据（存在索引漂移） |
+| A1 | `provider=auto` | 维持不做 | 前置条件（线上配置 DeepSeek key）不满足；恢复后可再评估 |
+| C1 | 暴露 `engines` / `categories` | 待确认 | 等明确学术/新闻/中文引擎场景后再加 |
+| B3 | DeepSeek 直连基准重跑 | 待确认 | 官方契约确认 `authority`、`rerank_score` 为必返字段；修订措辞或单次实测即可 |
+| 部署 | SearXNG 同机部署与维护 | **已部署**（2026-12-10），引擎健康验收通过；维护责任仍待明确 | 步骤见 [searxng-deployment.md](searxng-deployment.md) |
+| 升级 | 线上升级到含 #9 的发布 tag | **已升级**（`/v1/meta` 已含 web 端点）；A2 加固合入后需再次发布并重新分发 `retrieval-hub` skill | 作为独立发布动作执行 |
 
 ## 6. 实施步骤
 
